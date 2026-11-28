@@ -18,6 +18,20 @@ Bu dosya test planı ve kabul önkoşullarıdır. **Yeni test, fiziksel ölçüm
 
 **Kabul kapısı:** Reset/enerji dönüşünden yeni yetkili START'a kadar motor STEP yükselen kenarı = **0**, RNG run yanlış-pozitif = **0**, istemsiz yeniden başlama = **0**. Geçerli yeni START için normal izin kapıları geçerli. Ölçüm planı `AC-RST-01` ve `AC-STP-03`; **G04=NOT_RUN**, **PHYSICAL_NOT_RUN**, **RELEASE_BLOCKED** değişmez. G02 risk analizi, yeni komutun otomatik PLC tarafından üretilebildiği koşulları ayrıca değerlendirmelidir.
 
+## 0A. Hedef ürün kullanımı — kullanıcı kararı (2026-11-28)
+
+**KULLANIM HEDEFİ ONAYLI:** PerPompa, **endüstriyel makinede proses sıvısı dozajlama** amacıyla geliştirilecek. Bu karar laboratuvar demosu yerine makine ve proses düzeyinde G01/G02/G04/G05/G06 kabulünün gerektiği tasarım bağlamını belirler. **Sıvının kimyasal/tehlike sınıfı, sıcaklığı, viskozitesi, basıncı, minimum-maksimum debi, doz toleransı, hortum malzemesi, makine korumaları ve satış pazarı henüz TANIMSIZDIR.** Bunlar belirlenmeden ürün güvenliği, uygunluk veya G01 PASS ilan edilmez.
+
+Bu kullanımın kabul planına etkileri:
+
+- **STOP iki ayrı fiziksel ölçümdür:** (1) START/STOP talebi ile son STEP yükselen kenarı arasındaki `T_STOP`; (2) STOP sonrasında çıkışta ölçülen ek doz `V_OVERRUN`. Motor durması sıvının anında durduğunu kanıtlamaz; hortum esnekliği, basınç, sifon/geri akış ve proses etkileri yetkin ekipçe değerlendirilmelidir. `T_STOP_MAX` ve `V_OVERRUN_MAX` değerleri G01/G02/G06'da önceden kararlaştırılır.
+- **Beklenmeyen doz/boş akış riski:** A0 RNG yalnız komut edilen hareket sinyalidir; motorun gerçekten döndüğünü, debiyi veya akışın kesildiğini ölçmez. Proses riski gerektiriyorsa bağımsız debi/akış, basınç, seviye veya taşma algılama/güvenlik çözümü ürün seviyesinde tanımlanmalıdır.
+- **PLC/makine arayüzü:** D5 Remote `INPUT_PULLUP` kuru kontak mantığıdır; 24 V PLC çıkışı doğrudan bağlanmaz. Sinyal arayüzü/izolasyon, haricî STOP ve gerektiğinde enerji kesme zinciri G02/G05'te belirlenecek; bunların firmware tek başına karşılığı varmış gibi yazılmayacak.
+- **Yeniden başlama kararı korunur:** Seçenek 1, reset sonrası yeni ve geçerli yerel/USB/Remote START ile yeniden çalışmaya izin verir. PLC'nin resetten sonra yeni komut oluşturması makine risk analizi kapsamında ayrıca değerlendirilmelidir; güvenlik kilitleri geçersiz kılınamaz.
+- **Fiziksel kabul önkoşulu:** Yetkin/yetkili mühendislik ekibi sıvı/hortum/kapalı hat ve olası taşma/sızıntı tehlikelerini sınıflandırmadan gerçek makine test planı onaylanamaz.
+
+**KABUL STATÜSÜ:** G01 kullanım amacı alt maddesi `REQUIREMENT_APPROVED`; G01'in kalan zorunlu alanları, G02/G04/G05/G06 ve G10 `NOT_RUN`. `RELEASE_BLOCKED` aynen korunur.
+
 ## 1. Kaynakta kanıtlanan davranış ile açık riskin ayrımı
 
 - v1.06 `setup()` motor STEP'i LOW, RNG'yi idle yapar, D5 Remote için `INPUT_PULLUP` kullanır ve açılışta LOW kontağın önce kararlı HIGH görülmeden otomatik start vermemesini amaçlar.
@@ -44,6 +58,9 @@ Bu dosya test planı ve kabul önkoşullarıdır. **Yeni test, fiziksel ölçüm
 | AC-WDT-01 | Watchdog gerekip gerekmediği ve reset sonrası davranış | G02 risk gerekçesi, sorumlu onayı, varsa `T_WDT`, fault/reset izleri | Gereksinim tanımlanıp onaylanmadan WDT yaması ve PASS yok | REQUIREMENT_UNDEFINED |
 | AC-MEM-01 | Tüm ISR yollarında heap/stack taşmaması | İki F_CPU, UART RX+Timer1+EEPROM+LCD birleşik PC/SP izi, tamamlanmış SPH/SPL ve heap haritası | G02/G03 tarafından onaylanan `M_STACK_MIN` sağlanır; kanıtlı tüm yollar | REVIEW |
 | AC-ELC-01 | 5V/16 MHz ve 3,3V/8 MHz Pro Mini, A4988/DRV8825, mikro-adım ve RNG röle | Yetkili şema/netlist, fiziksel varyant, besleme/akım/ısı/lojik seviye, motor faz ve COM/NO ölçüm dosyaları | G01/G02/G05'te onaylı elektriksel/termal sınır ve güvenli durum | REVIEW / fiziksel NOT_RUN |
+| AC-PRO-01 | Endüstriyel proses sıvısında STOP sonrası fazla doz | STOP ile son STEP zaman izi, çıkışta gravimetrik/hacimsel ek doz, Qmax, hortum-basınç-sıvı koşulları | `T_STOP <= T_STOP_MAX` ve `V_OVERRUN <= V_OVERRUN_MAX`; iki eşik G01/G02/G06 onayı bekler | REQUIREMENTS_REVIEW / fiziksel NOT_RUN |
+| AC-PRO-02 | Hortum aşınması, tıkanma, sızıntı, sifon/geri akış, motorda adım kaybı | Onaylı proses tehlike analizi, bağımsız akış/basınç algılama ihtiyacı ve doğrulanmış arıza izleri | G02/G05/G06 risk azaltımı ve önceden belirlenmiş proses/hata sınırları | NOT_RUN |
+| AC-PRO-03 | PLC Remote kuru kontak ve makinenin bağımsız güvenli durumu | Yetkili elektrik şeması, izolasyon ve 24V-5V/3.3V seviye uyumu, stop/restart doğrulama kanıtı | G02/G05 onaylı arayüz, yanlış START=0 ve güvenlik fonksiyonu bağımsızlık değerlendirmesi | NOT_RUN |
 
 `T_STOP_MAX`: ürün güvenlik hedefinden türetilecek izinli maksimum durma tepkisi; **henüz sayı atanmadı**.  
 `T_WDT`: varsa risk analizinden türetilecek watchdog süresi; **tanımlanmadı**.  
@@ -79,4 +96,4 @@ Fiziksel test sadece **yetkin ve yetkili kişiler** tarafından onaylı risk ana
 - Gerekli yeni yazılım testleri yalnız hedefli, pozitif/negatif/regresyon ve 8/16 MHz AVR; tarihsel sonuçlar yeni PASS gibi gösterilmez.
 - Her iş sonunda canlı `main` HEAD ve tüm korunan blob SHA'ları doğrulanır; `RELEASE_BLOCKED`/fiziksel `NOT_RUN` korunur.
 
-**Tek sonraki karar işi:** Kullanıcının seçim 1 restart davranışı korunarak G01/G02 sorumluları `T_STOP_MAX`, EEPROM veri koruma sınırı ve watchdog gerekliliğini ürün kullanım amacı/risk analiziyle onaylamalı. Bu karar olmadan firmware'e yeni özellik/yama eklenmez.
+**Tek sonraki karar işi:** G01 kapsamında dozlanacak proses sıvısının kimyasal/tehlike sınıfı ve normal basınç/debi aralığı kullanıcı tarafından tanımlanmalı; G02 değerlendirmesinden sonra `T_STOP_MAX`, `V_OVERRUN_MAX`, EEPROM veri koruma sınırı ve watchdog gerekliliği onaylanabilir. Seçenek 1 restart politikası korunur. Bu karar olmadan firmware'e yeni özellik/yama eklenmez.

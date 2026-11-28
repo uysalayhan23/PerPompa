@@ -1,3 +1,13 @@
+## 2026-11-28 G01-USE-01 — endüstriyel proses sıvısı dozajlama hedefi
+
+- **Kullanıcı kullanım kararı:** Endüstriyel makinede proses sıvısı dozajlama. **Yalnız kullanım amacı alt maddesi tanımlı**; sıvı tehlike sınıfı, kimyasal uyumluluk, basınç/debi, tolerans ve makine korumaları henüz tanımlanmadı. G01–G10 `NOT_RUN`, `RELEASE_BLOCKED` korunur.
+- [ACCEPTANCE_PLAN_STOP_EEPROM_RESET.md](ACCEPTANCE_PLAN_STOP_EEPROM_RESET.md) içine `AC-PRO-01/02/03` eklendi: `T_STOP` yanında STOP sonrası ek doz `V_OVERRUN`, sızıntı/geri akış/tıkanma ve PLC Remote izolasyonu ayrı fiziksel kanıt ister. RNG A0 akış sensörü değildir.
+- Reset seçimi 1 korunur: yeni geçerli yerel/USB/Remote START gerekir; motor kendiliğinden önceki dozajı sürdürmez. G02 makine risk incelemesi ayrı yapılır.
+- **Bu tur yalnız gereksinim planı değişti.** En güncel v1.06 .ino ve header kaynakları, önceki native/AVR/EEPROM tarihsel PASS kayıtları korunur. Yeni test/Actions/branch yok.
+- **Tek sonraki somut karar:** Proses sıvısının tehlike sınıfını ve normal çalışma basınç/debi aralığını tanımla; ardından risk-temelli STOP ve aşırı doz limitleri belirlenebilir.
+
+---
+
 ## 2026-11-28 RESTART-01 — kullanıcı kararı: resetten sonra yeni START bekle
 
 - **KARAR = Seçenek 1.** Elektrik geri gelmesi veya Arduino resetinde motor idle kalır. Kayıtlı önceki çalışmayı sürdürme yok; yeni ve geçerli yerel, USB V2 veya Remote START komutu mevcut migration/HW kapıları sağlanınca kabul edilebilir. Her reset sonrası ek cihaz üstü manuel onay zorunluluğu getirilmez.
