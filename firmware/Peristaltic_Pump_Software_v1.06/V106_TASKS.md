@@ -1,8 +1,17 @@
+## 2026-11-28 G01-FLD-TEMPLATE-01 — sıvı bazlı fiziksel kabul formu hazır
+
+- **TESLİM (DOCUMENT_ONLY):** [FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md](FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md) eklendi. Her sıvı/proses için ayrı uygulama kimliği, SDS/GBF ve ıslak hat malzeme uyumu, mevcut komut-gerçek doz farkı, belirsizlik, STOP sonrası ek hacim/geri akış, izlenebilirlik ve yetkili onay alanları vardır.
+- **Kapsam korunur:** v1.06 I²C LCD kaynak hesapları, aralıklar, kalibrasyon, STEP/USB/Remote/EEPROM davranışı değiştirilmedi. Bu belge firmware'e otomatik sıvı profili eklemez.
+- **Kanıt ayrımı:** Şablon hazır olması `G01/G06 PASS` değildir. Gerçek sıvı/hortum kimliği ve sayısal kabul limitleri henüz yoktur; **G01–G10 NOT_RUN**, **PHYSICAL_NOT_RUN**, **RELEASE_BLOCKED** sürer. 2026-11-03 AVR/native PASS tarihsel kalır; bu görevde yeni test/Actions/branch yok.
+- **Tek sonraki somut iş:** Güncel v1.06 kaynak/arayüzünde *mevcut* ayar ve kalibrasyon alanlarının şablonla **salt okunur izlenebilirlik eşlemesini** çıkar; algoritma, aralıklar ve kullanıcı tarafından kabul edilmiş hesaplamaları yeniden açma.
+
+---
+
 ## 2026-11-28 G01-CALC-LOCK — kullanıcı düzeltmesi: mevcut hesapları koru
 
 - **Açık kullanıcı kararı:** Dozaj miktarı hesaplamaları, mevcut v1.06 ayar/kalibrasyon davranışı ve sınırları **aynen korunacak**. Mevcut hesaplarda kanıtlanmış yeni bir kusur bulunmadı; farklı sıvı hedefi hesaplamaları değiştirme gerekçesi değildir.
 - Önceki `G01-USE-02` içindeki **mL/doz aralığını yeniden belirleme** önerisi geri çekildi. Önceki yorum bir yazılım kusur tespiti veya kullanıcı onaylı yeniden tasarım kararı değildir.
-- G01/G06 kapsamında sonraki iş yalnız gerçek sıvı/hortum/proses koşullarına özgü **fiziksel dozaj doğrulama kayıt şablonudur**. Kaynak/refactoring/test/Actions/branch yok; tarihsel PASS yeni PASS sayılmaz. G01–G10 `NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED` korunur.
+- G01/G06 için [sıvıya özgü fiziksel dozaj doğrulama kayıt şablonu](FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md) **hazırlandı (yalnız boş form)**. Kaynak/refactoring/test/Actions/branch yok; tarihsel PASS yeni PASS sayılmaz. G01–G10 `NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED` korunur.
 
 ---
 
@@ -12,7 +21,7 @@
 - **Kabul planı:** [ACCEPTANCE_PLAN_STOP_EEPROM_RESET.md](ACCEPTANCE_PLAN_STOP_EEPROM_RESET.md) içinde `G01-FLD-01` sıvı/uygulama kayıt alanları ve `AC-FLD-01/02/03` kimyasal uyum, metroloji, sıvı değişimi/kalıntı kapıları açıldı. Bunlar **dokümantasyon gereksinimi**, firmware profil menüsü/özelliği değildir.
 - Sıvı, konsantrasyon, tehlike, basınç, viskozite, sıcaklık, ıslak hat ve doğruluk sınırları **UNDEFINED/REVIEW**; G01–G10 `NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED`. Hiçbir sıvı uyumlu/onaylı ilan edilmedi.
 - **Korunanlar:** Kullanıcının reset sonrası yeni START seçimi 1; v1.06 aktif firmware ve kaynak SHA, v1.05 referans, tarihsel AVR/native QA, EEPROM 17/48 REVIEW + 31/48 SERVICE_HOLD, diğer kabul kilitleri. Yeni test yok; Actions/branch/firmware değişikliği yok.
-- **Tek sonraki somut iş (kullanıcı düzeltmesiyle):** Mevcut firmware dozaj hesaplamalarını, ayar aralıklarını ve kalibrasyonu **değiştirmeden**, fiziksel sıvı bazlı hacim/debi doğrulaması için kayıt şablonu oluştur. Tekrar mL/doz aralığı sorma; yeni yazılım kusuru kanıtlanmadı.
+- **İlerleme (2026-11-28):** [FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md](FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md) boş kayıt formu tamamlandı; sıvı bazlı **fiziksel test ve PASS yok**. Mevcut hesaplama/kalibrasyon ve aralıklar korunur; tekrar mL/doz aralığı sorulmayacak.
 
 ---
 

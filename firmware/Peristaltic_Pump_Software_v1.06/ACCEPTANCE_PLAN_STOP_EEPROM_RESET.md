@@ -50,6 +50,8 @@ Bu kullanımın kabul planına etkileri:
 
 **KAYIT STATÜSÜ:** Çoklu sıvı uygulama hedefi **REQUIREMENT_APPROVED**; tekil sıvı/hortum/proses profilleri **UNDEFINED**, tasarım/kimyasal uyum **REVIEW**, G01–G10 genel kapıları **NOT_RUN**, **PHYSICAL_NOT_RUN**, **RELEASE_BLOCKED**.
 
+**Boş fiziksel kabul kayıt formu (2026-11-28):** [FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md](FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md) hazırlandı. Yalnız sıvı/ıslak hat/ölçüm verisi ve yetkili kabul kanıtı alanları sağlar; **gerçek sıvı seçimi, fiziksel test, yeni firmware hesaplaması veya PASS yoktur**.
+
 ## 1. Kaynakta kanıtlanan davranış ile açık riskin ayrımı
 
 - v1.06 `setup()` motor STEP'i LOW, RNG'yi idle yapar, D5 Remote için `INPUT_PULLUP` kullanır ve açılışta LOW kontağın önce kararlı HIGH görülmeden otomatik start vermemesini amaçlar.
@@ -117,4 +119,4 @@ Fiziksel test sadece **yetkin ve yetkili kişiler** tarafından onaylı risk ana
 - Gerekli yeni yazılım testleri yalnız hedefli, pozitif/negatif/regresyon ve 8/16 MHz AVR; tarihsel sonuçlar yeni PASS gibi gösterilmez.
 - Her iş sonunda canlı `main` HEAD ve tüm korunan blob SHA'ları doğrulanır; `RELEASE_BLOCKED`/fiziksel `NOT_RUN` korunur.
 
-**Tek sonraki somut G01 işi:** Mevcut v1.06 dozaj hesapları, ayar aralıkları ve kalibrasyon davranışı **aynen korunarak**, farklı sıvılarda **fiziksel verilen hacmin doğrulanması için sıvı bazlı ölçüm/kabul kayıt şablonunu** tamamla. Kullanıcıdan mevcut mL/doz sınırlarını tekrar seçmesini isteme; hesaplama kusuru kanıtlanmadan kaynak değişikliği önerme. G02/G06 fiziksel sınırlar sıvı/hortum/proses bağlamında hâlâ tanımsızdır. Reset Seçenek 1, G01–G10 NOT_RUN ve RELEASE_BLOCKED korunur.
+**Tek sonraki somut G01 işi:** Mevcut v1.06 ayar/kalibrasyon **alanlarının kaynak ve arayüz referanslarını**, [sıvı bazlı fiziksel kabul kayıt şablonundaki](FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md) ilgili kanıt alanlarıyla **yalnız statik izlenebilirlik eşlemesi** yap. Hesaplamalara veya sınırlara dokunma; kullanıcıdan mevcut mL/doz sınırlarını yeniden isteme ve yeni PASS üretme. G02/G06 fiziksel limitler sıvı/hortum/proses tanımlanıncaya kadar açık, G01–G10 NOT_RUN ve RELEASE_BLOCKED korunur.
