@@ -2,7 +2,15 @@
 
 **Açılış:** 28 Kasım 2026 · **Sürüm kararı:** POL-02 · **Çalışma dalı:** yalnız `main`  
 **Kaynak başlangıç blob'u:** `957f963c1d4f59a04f18a896e9f6c92890061a49` — v1.06 ile bit-bit aynı, yalnız v1.07 sketch dosya yolu kullanıldı.  
-**Güncel durum:** `SOURCE_UNCHANGED / NEW_HOST_NATIVE_208_208_PASS / NEW_MUTANTS_16_16_CAUGHT / NEW_AVR_NOT_RUN / PHYSICAL_NOT_RUN / RELEASE_BLOCKED`. Açılıştaki `NO_NEW_TEST` ifadesi yalnız POL-02 anındaki tarihsel durumu gösterir.
+**Güncel durum:** `SOURCE_UNCHANGED / NEW_HOST_NATIVE_208_208_PASS / NEW_MUTANTS_16_16_CAUGHT / NEW_AVR_8_16_2_2_PASS / WARNINGS_REVIEW / PHYSICAL_NOT_RUN / RELEASE_BLOCKED`. Açılıştaki `NO_NEW_TEST` ifadesi yalnız POL-02 anındaki tarihsel durumu gösterir.
+
+## SOFT-04 — GitHub Actions olmadan gerçek v1.07 AVR 8/16 MHz derleme (2026-11-28)
+
+- **Kaynak-kilitli yeni tekrar:** v1.07 gerçek `.ino` `957f963c1d4f59a04f18a896e9f6c92890061a49` ve altı header önce hash doğrulandı; v1.06'daki donmuş karşılıklarıyla birebir aynı. Üretim kaynağında herhangi bir değişiklik yapılmadı.
+- **Yeni çalışan AVR araç zinciri:** İzole geçici klasörde Arduino CLI `1.6.0`, `arduino:avr 1.8.8`, AVR-GCC `7.3.0-atmel3.6.1-arduino7`, hd44780 `1.3.2`, TimerOne `1.1.1`, 0xPIT ClickEncoder commit `25bf194ddf88131f6f62a370527e0e7da2c5197d`. Repo ve mevcut otomasyonlara kurulum yapılmadı.
+- **Yeni AVR_COMPILE=2/2 PASS:** `arduino:avr:pro:cpu=16MHzatmega328`: Flash `26760/30720`, statik SRAM `1362/2048`; `arduino:avr:pro:cpu=8MHzatmega328`: Flash `26756/30720`, statik SRAM `1362/2048`. Her iki derleme `exit 0`; statik boş SRAM `686` bayt, **gerçek ISR stack tepe ölçümü değil**. Bu sayılar tarihsel 3 Kasım RAM-only ölçümüyle aynı olsa da 28 Kasım yeni AVR çalışmasıdır.
+- **Tekrarlanabilir yöntem:** [v107-avr-compile-gate.cjs](tests/v107-avr-compile-gate.cjs) hash+bağımlılık denetimi, iki AVR derlemesi, Flash/SRAM sınırı ve `WARNINGS=REVIEW` çıktısı üretir; hata varsa PASS vermez. Eksik ClickEncoder yolu ile hedefli negatif preflight `exit 2`, beklenen bloke edildi; firmware mutantı sayılmaz. Ayrıntılar ve tarihsellik ayrımı: [AVR_ACCEPTANCE.md](AVR_ACCEPTANCE.md).
+- **Uyarılar ve kilit:** `--warnings all` için her profilde 22 derleyici uyarısı görüldü; kaynağın `ClickEncoder::Closed` işlenmeyen enum öğesi de bu kapsamdadır. `WARNINGS=REVIEW`; kanıtlı yeni firmware kusuru veya fiziksel STOP ölçümü değildir. `ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN`; `PHYSICAL_NOT_RUN`, `G01–G10 NOT_RUN`, EEPROM `17/48 REVIEW+31/48 SERVICE_HOLD`, `48/48 DO_NOT_PROMOTE`, `RELEASE_BLOCKED` korunur. Actions/branch/force-push/upload/fiziksel test yapılmadı.
 
 ## SOFT-01 — Fiziksel kabule geçiş bekletildi; yeni v1.07 gerçek-kaynak host güvenlik kapısı (2026-11-28)
 
@@ -48,8 +56,8 @@
 - **Ölçüm sonucu yok:** Sıvı/hortum ve yöntem seçilmedi; örneklem sayısı `n`, belirsizlik bileşenleri, `k`, doz hata/tekrarlanabilirlik sınırları `NOT_DEFINED`. `PHYSICAL_NOT_RUN`; `G01–G10 NOT_RUN`; `RELEASE_BLOCKED` aynen.
 - **Kaynak kilidi:** v1.07 `.ino` ve altı header değiştirilmedi; v1.06'nın 29 donmuş dosyası ve önceki tarihsel AVR/native PASS kayıtları korunur. Yeni firmware QA, Arduino/Actions/branch veya fiziksel deney yapılmadı.
 
-## Tek sonraki somut iş — SOFT-04 gerçek AVR 8/16 MHz derleme önkoşulu
+## Tek sonraki somut iş — SOFT-05 gerçek v1.07 AVR ELF için ISR/stack incelemesi
 
-GitHub Actions ve fiziksel kart kullanmadan, güncel v1.07 `.ino` + altı header için **Arduino CLI / AVR-GCC ve kilitli hd44780/ClickEncoder/TimerOne bağımlılıklarıyla** yerel 8 MHz ve 16 MHz derlemenin tekrarlanabilir komutunu/araç önkoşullarını kontrol et; erişilebilir gerçek araç zinciri bulunursa yalnız kapsamlı 2/2 derleme kanıtı üret. Mevcut çalışma ortamında `arduino-cli` ve `avr-g++` bulunmadığı için **yeni AVR_COMPILE=NOT_RUN**; tarihsel v1.06 2/2 AVR PASS'i yeni iş gibi gösterme. Kaynak kusuru kanıtlanmadan firmware yaması yok; fiziksel test veya Actions yok.
+Artık SHA-kilitli **gerçek v1.07 AVR ELF** derlenebiliyor. GitHub Actions/fiziksel kart kullanmadan, bu ELF'nin UART RX + Timer1 + EEPROM + LCD kesişiminde **gerçekte hangi ISR/çağrı yollarının gözlenebildiğini** ve tamamlanmış SPH/SPL dışındaki ham SP örneklerini nasıl ayıracağını yalnız QA düzeyinde incele. Kullanıcının kabul ettiği eski P0-04 17/48 ve 31/48 kararlarını yeniden açma; tüm yollar kapsamı ispatlanana dek **ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN** kalır. Değişiklik gerekiyorsa önce yalnız QA aracı geliştir; yeni kaynak kusuru kanıtlanmadan firmware yaması yok.
 
 **Çalışma kısıtları:** Yalnız `main`, `[skip ci]`, no Actions/branch/force-push/Work/Codex, donmuş v1.06 klasörüne yazma yok. Her teslimde canlı remote HEAD, v1.07/v1.06/v1.05 blob SHA ve v1.06 başlangıç ağaç eşitliği doğrulanır.

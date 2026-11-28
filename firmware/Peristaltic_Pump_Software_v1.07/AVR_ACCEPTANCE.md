@@ -37,3 +37,20 @@ LCD'nin `begin()` çağrısı hata döndürürse açılış kodu motor çıkış
 Aktif geliştirme hedefi kullanıcı onayıyla **v1.06 I²C LCD** olmuştur; v1.05 korunmuş referanstır. Yukarıdaki `7933e4fe...` ve `55b19a8...` tabloları, **yalnız ilgili önceki `.ino` blob'larının tarihsel AVR kanıtıdır**. Canlı `main` üzerinde güncel `.ino` Git blob'u `957f963c1d4f59a04f18a896e9f6c92890061a49` olarak doğrulandı.
 
 Bu güncel RAM-only blob için [RAM_20261103_AVR_SOURCE_QA.md](RAM_20261103_AVR_SOURCE_QA.md) tarihsel 16/8 MHz AVR **2/2 PASS** (26.760/26.756 Flash, 1.362 statik SRAM), tam özgün `setup()/loop()` native **8/8 PASS** (her koşuda 106/106), negatif mutant **2/2 yakalandı** sonuçlarını belgeliyor. **Bu ek not yeni AVR/natif çalıştırması değildir.** Statik boş 686 bayt gerçek stack tepesi değildir; EEPROM/STOP/reset/I²C fiziksel kabul NOT_RUN, ISR tüm yollar REVIEW, G01–G10 NOT_RUN ve RELEASE_BLOCKED korunur.
+
+## 2026-11-28 — v1.07 yeni ve bağımsız yerel AVR derleme kanıtı (SOFT-04)
+
+**Bu bölüm yukarıdaki tarihsel 3 Kasım sonuçlarından ayrı, 28 Kasım'da yeniden çalıştırılmış gerçek AVR derleyicisi kanıtıdır.** Başlangıç remote `main` HEAD: `13c48dce67bdbe381731b6200c600dccc4ce7355`. Üretim v1.07 `.ino` Git blob SHA: `957f963c1d4f59a04f18a896e9f6c92890061a49`; v1.06 .ino ile ve altı özgün header'la aynıdır. Firmware'de hiçbir bayt değişmedi.
+
+**Yalıtılmış araçlar (repo ve kullanıcı Arduino kurulumuna yazılmadı):** Arduino CLI `1.6.0`, resmî `arduino:avr 1.8.8`, AVR-GCC `7.3.0-atmel3.6.1-arduino7`, hd44780 `1.3.2`, TimerOne `1.1.1`, 0xPIT/encoder `ClickEncoder` Git commit `25bf194ddf88131f6f62a370527e0e7da2c5197d` (header SHA256 `975c74c3...`, `.cpp` SHA256 `680aa659...`), Arduino çekirdeğinin yerleşik `Wire` kütüphanesi. ClickEncoder sürümü Library Manager'dan gelmedi; özgün upstream'in SHA ile sabitlenmiş kaynakları kullanıldı. Kaynak/bağımlılık doğrulaması ve iki profilin tek komutla yeniden derlenmesi: [tests/v107-avr-compile-gate.cjs](tests/v107-avr-compile-gate.cjs).
+
+| Yeni çalışma | Tam kart profili | Derleme/çıkış | Flash | Statik SRAM | Statik boş alan |
+|---|---|---|---|---|---|
+| 16 MHz | `arduino:avr:pro:cpu=16MHzatmega328` | `PASS / exit 0` | `26760/30720` | `1362/2048` | `686` |
+| 8 MHz | `arduino:avr:pro:cpu=8MHzatmega328` | `PASS / exit 0` | `26756/30720` | `1362/2048` | `686` |
+
+**Yeni AVR_COMPILE=2/2 PASS**. Bu kez kaynak blob ve bellek sayıları 3 Kasım tarihsel RAM-only kayıtla eşleşti, ancak bağımsız derleme sonucu bugüne aittir. Gerçek AVR CPU kodu derlendi; gerçek kartta yürütüm **NOT_RUN**. `--warnings all` ile her hedefte **22 uyarı** üretildi: ağırlıkla ClickEncoder tür/sıra ve Arduino core uyarıları; ayrıca firmware `loop()` içinde `ClickEncoder::Closed` enum öğesi `switch` içinde açıkça ele alınmamış (`-Wswitch`). **WARNINGS=REVIEW**; tek başına kanıtlanmış motor kusuru sayılmaz, gizlenmez.
+
+**Tekrarlanabilirlik:** Repo kökünden Node.js ile `node firmware/Peristaltic_Pump_Software_v1.07/tests/v107-avr-compile-gate.cjs` çalıştırılır. Önden `PERPOMPA_ARDUINO_CLI` (Arduino CLI 1.6.0 yolu), gerekirse `PERPOMPA_ARDUINO_CONFIG_DIR` (yalıtılmış Arduino veri dizini) ve zorunlu `PERPOMPA_CLICKENCODER_DIR` (yukarıdaki SHA'ları sağlayan kütüphane klasörü) ortam değişkenleri tanımlanır. Araç gerçek kodu değiştirmez; iki geçici derleme dizinini işlem sonunda kaldırır; araca/kütüphaneye ulaşılamazsa veya SHA/version tutmazsa **PASS üretmeden durur**. Eksik ClickEncoder yolu negatif önkoşul denemesinde beklendiği üzere `exit 2 / NOT_RUN` verdi; bu firmware mutantı değildir.
+
+**Açık kilitler:** 686 bayt statik alan yığın tepe ölçümü değildir; `ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN`, gerçek EEPROM power-cut ve `T_STOP` fiziksel kabul `NOT_RUN`, P0-04 `17/48 REVIEW +31/48 SERVICE_HOLD`, eski `48/48 DO_NOT_PROMOTE`, G01–G10 `NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED`. **Actions, branch, cihaz upload veya fiziksel test kullanılmadı.**
