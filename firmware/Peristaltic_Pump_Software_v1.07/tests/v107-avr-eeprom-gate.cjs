@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
-// SOFT-08: operator GPIO -> real AVR menu -> Gate::save EEPROM image check.
+// SOFT-08/09: operator GPIO -> real AVR menu -> source-bound EEPROM image,
+// plus atomic ClickEncoder getButton() race regression over 8/16 MHz phases.
 // Only a bounded simavr software model, never physical EEPROM timing/hold-up QA.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -10,7 +11,8 @@ const cp = require('node:child_process');
 
 const active = path.resolve(__dirname, '..');
 const frozen = path.resolve(active, '..', 'Peristaltic_Pump_Software_v1.06');
-const srcBlob = '957f963c1d4f59a04f18a896e9f6c92890061a49';
+const srcBlob = 'cd270a9d0652d272970cc9d5fa791946990a355f';
+const frozenBlob = '957f963c1d4f59a04f18a896e9f6c92890061a49';
 const simavrCommit = '13d4ed32433ad7a37bb757b7e0f7dbb5373396c0';
 const headerBlobs = {
   'hw-setup-profile.h': '4e4bcc7e13730917c436137edd3ce56d6c09d09e',
@@ -21,8 +23,8 @@ const headerBlobs = {
   'v2-parser.h': '1933e7f86d9fc8a4aff4d6c2ac6e2e5714ceafe8'
 };
 const profiles = [
-  { label:'16MHz', clock:16000000, flash:26760, sha256:'243b35b05d5509b3a0b4d4c0ab3bfae5ca4d4f49d773e1a8049737655f96eecd' },
-  { label:'8MHz', clock:8000000, flash:26756, sha256:'482d7f0cbfc99f87ac30dd360d80b7f3ffd139124919aa1d5c54baae763cbdca' }
+  { label:'16MHz', clock:16000000, flash:26768, sha256:'dad1aa54ef30b29d5347ac86a85a2957eeb05f418383d3e3c684ddaa39691905' },
+  { label:'8MHz', clock:8000000, flash:26764, sha256:'6bf2f24f607c2218d74027568e5a704ddd2deef9363bf9923bce3d613d03bd09' }
 ];
 function assert(ok, msg) { if (!ok) throw new Error(msg); }
 function sha256(content) { return crypto.createHash('sha256').update(content).digest('hex'); }
@@ -55,18 +57,23 @@ function mustMatchFile(actual, expected, label) {
 }
 function sourceGate() {
   assert(gitBlob(path.join(active,'Peristaltic_Pump_Software_v1.07.ino'))===srcBlob &&
-    gitBlob(path.join(frozen,'Peristaltic_Pump_Software_v1.06.ino'))===srcBlob, 'SKETCH_BLOB_CHANGED');
+    gitBlob(path.join(frozen,'Peristaltic_Pump_Software_v1.06.ino'))===frozenBlob, 'SKETCH_BLOB_CHANGED');
   for(const [file,hash] of Object.entries(headerBlobs)) {
     assert(gitBlob(path.join(active,file))===hash && gitBlob(path.join(frozen,file))===hash,
       `HEADER_BLOB_CHANGED ${file}`);
   }
-  console.log(`SOURCE_GATE=PASS; ORIGINAL_SKETCH_BLOB=${srcBlob}`);
+  console.log(`SOURCE_GATE=PASS; ACTIVE_V107_SKETCH_BLOB=${srcBlob}; FROZEN_V106_SKETCH_BLOB=${frozenBlob}`);
 }
 
 let temp;
 try {
   sourceGate();
-  assert(process.argv.length===4,'USAGE: node v107-avr-eeprom-gate.cjs 16MHz.elf 8MHz.elf');
+  assert(process.argv.length===4 || process.argv.length===5,
+    'USAGE: node v107-avr-eeprom-gate.cjs 16MHz.elf 8MHz.elf [historical_nonatomic_8MHz.elf]');
+  const historic8 = process.argv.length===5 ? path.resolve(process.argv[4]) : null;
+  if(historic8) assert(sha256(fs.readFileSync(historic8))===
+    '482d7f0cbfc99f87ac30dd360d80b7f3ffd139124919aa1d5c54baae763cbdca',
+    'HISTORICAL_NONATOMIC_8MHZ_ELF_SHA_MISMATCH');
   for(let i=0;i<profiles.length;i++)
     assert(sha256(fs.readFileSync(path.resolve(process.argv[i+2])))===profiles[i].sha256,
       `ELF_PROFILE_OR_SHA_MISMATCH ${profiles[i].label}`);
@@ -147,8 +154,73 @@ try {
       console.log(`${profile.label}_${test.label}=PASS EEPROM_MATCH=1024/1024 CHANGED=${ee('eeprom_changed')} BOOT=${ee('boot')} COMMIT_B=${ee('slot_b_commit')} ISR_TWI=${avr('twi')} MIN_SIM_SP=0x${avr('min_completed_sp').toString(16)} EEPROM_CHANGE_SNAPSHOTS=${window('change_batches')}`);
       if(test.label==='SAVE') console.log(`${profile.label}_EEPROM_WRITE_SNAPSHOT_WINDOW=OBSERVED TWI_ISR_DELTA=${window('twi_last')-window('twi_first')} TIMER1_ISR_DELTA=${window('timer1_last')-window('timer1_first')} UART_RX_ISR_DELTA=${window('uart_rx_last')-window('uart_rx_first')} MODEL_ONLY`);
     }
+    if(historic8) {
+      const phases=Array.from({length:25},(_,n)=>n);
+      let timer1Overlap=0;
+      for(const phase of phases) {
+        const outputImage=path.join(temp,`${profile.label}_atomic_phase_${phase}.eep`);
+        const stdout=run(simProbe,[...shared,'--soft09-timing',lcd,starting,
+          menu,inMenu,inAction,boot,outputImage,String(phase)]);
+        mustMatchFile(outputImage,expected,`${profile.label}_phase_${phase}`);
+        const avr=values(stdout,'SOFT06_RESULT');
+        const ee=values(stdout,'SOFT08_RESULT');
+        const timing=values(stdout,'SOFT09_FINE_TIMING');
+        assert(ee('eeprom_changed')===30 && ee('slot_b_commit')===0xa5 &&
+          ee('events_completed')===42 && ee('menu')===8 && ee('boot')===0 &&
+          timing('phase_ms')===phase && timing('fine_start_step')>0 &&
+          timing('first_byte_step')>timing('fine_start_step') &&
+          timing('last_byte_step')>timing('first_byte_step') &&
+          timing('byte_transitions')===31 && timing('byte_changes')===31 &&
+          timing('twi_between_bytes')===0 && timing('timer1_between_bytes')<=1 &&
+          timing('twi_last_before_first_cycle')>0 &&
+          timing('twi_last_before_first_cycle')<timing('first_byte_cycle') &&
+          timing('twi_first_after_last_cycle')>timing('last_byte_cycle') &&
+          avr('heap_collision')===0 && avr('invalid_sp')===0 && avr('pending_pair')===0 &&
+          /^SOFT08_MENU .* menu=8 in_menu=0 in_action=1 /m.test(stdout),
+        `ATOMIC_PHASE_FAILED ${profile.label}_${phase}`);
+        if(timing('timer1_between_bytes')>0) timer1Overlap++;
+      }
+      console.log(`${profile.label}_SOFT09_ATOMIC_PHASES=25/25 PASS; EEPROM_BYTE_TRANSITIONS=31/31 EACH; TWI_BETWEEN_BYTE_TRANSITIONS=0/25; TIMER1_BETWEEN_BYTE_TRANSITIONS=${timer1Overlap}/25 OBSERVED; PHYSICAL_NOT_RUN`);
+    }
   }
   console.log('SOFT08_NATIVE_AVR_EEPROM_SIM=2/2 PASS; NO_SAVE_NEGATIVES=2/2 CAUGHT; BAD_WITNESS_NEGATIVES=2/2 CAUGHT');
+  if(historic8) {
+    const oldImage=path.join(temp,'historical_nonatomic_8MHz.bin');
+    run(objcopy,['-O','binary','-j','.text','-j','.data',historic8,oldImage]);
+    assert(fs.statSync(oldImage).size===26756,'HISTORICAL_NONATOMIC_IMAGE_SIZE_CHANGED');
+    const oldSymbols=run(nm,['--defined-only',historic8]);
+    const oldVec=[13,16,18,19,24].map(n=>symbol(oldSymbols,`__vector_${n}`));
+    const oldShared=[oldImage,'8000000','90000000',
+      ...oldVec.map(n=>`0x${n.toString(16)}`),
+      `0x${symbol(oldSymbols,'__brkval').toString(16)}`,
+      `0x${symbol(oldSymbols,'_end').toString(16)}`];
+    const oldInput=[`0x${symbol(oldSymbols,'lcd_init_ok').toString(16)}`,starting,
+      `0x${symbol(oldSymbols,'menu_number_1').toString(16)}`,
+      `0x${symbol(oldSymbols,'in_menu').toString(16)}`,
+      `0x${symbol(oldSymbols,'in_action').toString(16)}`,
+      `0x${symbol(oldSymbols,'migrationBoot').toString(16)}`];
+    let historicallyLost=0;
+    let historicallySaved=0;
+    for(let phase=0;phase<25;phase++) {
+      const lost=phase>=10 && phase<=18;
+      const expectedOutput=lost?starting:expected;
+      const changed=lost?0:30;
+      const outputImage=path.join(temp,`historical_8MHz_phase_${phase}.eep`);
+      const stdout=run(simProbe,[...oldShared,'--soft09-timing',...oldInput,outputImage,String(phase)]);
+      mustMatchFile(outputImage,expectedOutput,`historical_8MHz_phase_${phase}`);
+      const ee=values(stdout,'SOFT08_RESULT');
+      const timing=values(stdout,'SOFT09_FINE_TIMING');
+      assert(ee('eeprom_changed')===changed &&
+        timing('byte_transitions')===(lost?0:31) &&
+        (/^SOFT08_MENU .* menu=8 in_menu=0 in_action=1 /m.test(stdout))===!lost,
+        `HISTORICAL_RACE_NEGATIVE_NOT_CAUGHT phase=${phase}`);
+      if(lost)historicallyLost++;else historicallySaved++;
+    }
+    assert(historicallyLost===9 && historicallySaved===16,
+      'HISTORICAL_8MHZ_LOST_CLICK_SWEEP_MISMATCH');
+    console.log('SOFT09_HISTORICAL_NONATOMIC_8MHZ_NEGATIVE=CAUGHT; PHASES=25; CLICK_LOST=9; SAVE=16; PHASE_0_SAVE=YES; PHASE_11_CLICK_LOST=YES');
+    console.log('SOFT09_ATOMIC_8_16_PHASE_SWEEP=50/50 PASS; HISTORIC_NEGATIVE=CAUGHT; TWI_DURING_SIMAVR_BYTE_TRANSITIONS=NOT_OBSERVED');
+  } else console.log('SOFT09_PHASE_SWEEP=NOT_RUN; HISTORICAL_NEGATIVE_ELF_NOT_SUPPLIED');
   console.log('EEPROM_REAL_WRITE_TIMING=NOT_RUN; EEPROM_POWER_CUT=NOT_RUN; ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN; REAL_STACK_PEAK=NOT_RUN; G01_G10=NOT_RUN; PHYSICAL_NOT_RUN; RELEASE_BLOCKED');
 } catch(err) {
   console.error(`SOFT08_AVR_EEPROM_GATE=FAIL_OR_NOT_RUN ${err.message}`);

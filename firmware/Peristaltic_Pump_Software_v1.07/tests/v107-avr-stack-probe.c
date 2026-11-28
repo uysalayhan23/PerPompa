@@ -122,13 +122,15 @@ static uint16_t read_u16(const avr_t *avr, uint16_t address) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--self-test")) return classifier_self_test();
-    if (argc != 11 && argc != 13 && argc != 19) {
-        fputs("USAGE: probe image.bin freq instruction_limit ISR13 ISR16 ISR18 ISR19 ISR24 brkval_addr bss_end [--virtual-lcd|--virtual-lcd-nack lcd_init_addr]\n", stderr);
+    if (argc != 11 && argc != 13 && argc != 19 && argc != 20) {
+        fputs("USAGE: probe image.bin freq instruction_limit ISR13 ISR16 ISR18 ISR19 ISR24 brkval_addr bss_end [--virtual-lcd lcd_addr | --soft08-menu lcd_addr fixture menu in_menu in_action boot out.eep | --soft09-timing lcd_addr fixture menu in_menu in_action boot out.eep click_phase_ms]\n", stderr);
         return 2;
     }
-    int soft08 = argc == 19;
+    int soft09 = argc == 20;
+    int soft08 = argc == 19 || soft09;
     int use_virtual_lcd = argc == 13 || soft08;
-    if (soft08 && strcmp(argv[11], "--soft08-menu") && strcmp(argv[11],"--soft08-no-save"))return 2;
+    if (soft09 && strcmp(argv[11],"--soft09-timing"))return 2;
+    if (soft08 && !soft09 && strcmp(argv[11], "--soft08-menu") && strcmp(argv[11],"--soft08-no-save"))return 2;
     if (use_virtual_lcd && !soft08 && strcmp(argv[11], "--virtual-lcd") &&
         strcmp(argv[11], "--virtual-lcd-nack")) return 2;
     if (classifier_self_test()) return 2;
@@ -145,6 +147,7 @@ int main(int argc, char **argv) {
     uint16_t in_menu_addr = soft08 ? (uint16_t)read_number(argv[15],2047u) : 0;
     uint16_t in_action_addr = soft08 ? (uint16_t)read_number(argv[16],2047u) : 0;
     uint16_t boot_addr = soft08 ? (uint16_t)read_number(argv[17],2047u) : 0;
+    unsigned phase_ms = soft09 ? (unsigned)read_number(argv[19],120) : 0;
 
     FILE *input = fopen(argv[1], "rb");
     if (!input || fseek(input, 0, SEEK_END)) { perror("firmware_image"); return 2; }
@@ -199,6 +202,14 @@ int main(int argc, char **argv) {
     unsigned long eeprom_first_step=0,eeprom_last_step=0;
     unsigned long first_twi=0,first_timer1=0,first_uart_rx=0;
     unsigned long last_twi=0,last_timer1=0,last_uart_rx=0;
+    /* SOFT-09 uses exact instruction-level EEPROM image transitions for a
+       bounded 300k-instruction action window. This is NOT EEPE timing. */
+    uint8_t ee_fine_previous[1024],ee_fine_current[1024];
+    unsigned long fine_start_step=0,fine_first_step=0,fine_last_step=0;
+    unsigned fine_samples=0,fine_changed_bytes=0;
+    unsigned long fine_twi_first=0,fine_twi_last=0,fine_timer_first=0,fine_timer_last=0;
+    avr_cycle_count_t fine_first_cycle=0,fine_last_cycle=0;
+    avr_cycle_count_t twi_before_first_cycle=0,twi_after_last_cycle=0,last_twi_cycle=0;
     avr_cycle_count_t soft08_start=0;
     int soft08_event_index=-1;
     int previous_menu=-1,previous_in_menu=-1,previous_action=-1;
@@ -218,7 +229,7 @@ int main(int argc, char **argv) {
             b=(phase==0||phase==3)?1:0;
             events[event_count++]=(struct Soft08Event){(uint16_t)(startms+k*8),a,b,1};
         }
-        int pressed=segment==0?500:(segment==1?1700:2900);
+        int pressed=segment==0?500:(segment==1?1700:2900+(int)phase_ms);
         events[event_count++]=(struct Soft08Event){(uint16_t)pressed,a,b,0};
         events[event_count++]=(struct Soft08Event){(uint16_t)(pressed+100),a,b,1};
     }
@@ -258,6 +269,34 @@ int main(int argc, char **argv) {
         avr->run_cycle_count = 0;
         avr_run(avr);
         for (unsigned i = 0; i < 5; i++) if (avr->pc == vector_pc[i]) observed[i]++;
+        if(soft09 && avr->pc == vector_pc[4]) {
+            last_twi_cycle=avr->cycle;
+            if(fine_first_step && !twi_after_last_cycle) twi_after_last_cycle=avr->cycle;
+        }
+
+        if(soft09 && !fine_start_step && read_u16(avr,menu_addr)==8 && avr->data[in_action_addr]==1) {
+            fine_start_step=step;
+            avr_eeprom_desc_t first={.ee=ee_fine_previous,.offset=0,.size=1024};
+            if(avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&first))return 2;
+        }
+        if(soft09 && fine_start_step && step-fine_start_step<300000u) {
+            avr_eeprom_desc_t fine={.ee=ee_fine_current,.offset=0,.size=1024};
+            if(avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&fine))return 2;
+            unsigned changed=0;
+            for(unsigned j=0;j<1024;j++) if(ee_fine_current[j]!=ee_fine_previous[j])changed++;
+            if(changed) {
+                if(!fine_first_step) {
+                    fine_first_step=step;fine_first_cycle=avr->cycle;
+                    fine_twi_first=observed[4];fine_timer_first=observed[0];
+                    twi_before_first_cycle=last_twi_cycle;
+                }
+                fine_samples++;fine_changed_bytes+=changed;
+                fine_last_step=step;fine_last_cycle=avr->cycle;
+                fine_twi_last=observed[4];fine_timer_last=observed[0];
+                twi_after_last_cycle=0;
+                memcpy(ee_fine_previous,ee_fine_current,1024);
+            }
+        }
 
         if(soft08 && step%1024==0) {
             avr_eeprom_desc_t check={.ee=ee_checkpoint,.offset=0,.size=1024};
@@ -303,6 +342,12 @@ int main(int argc, char **argv) {
               soft08_event_index+1,event_count,read_u16(avr,menu_addr),avr->data[in_menu_addr],avr->data[in_action_addr],avr->data[boot_addr],ee_after[109],ee_after[141],different,step,(unsigned long long)avr->cycle);
             printf("SOFT08_EEPROM_WINDOW change_batches=%u first_step=%lu last_step=%lu twi_first=%lu twi_last=%lu timer1_first=%lu timer1_last=%lu uart_rx_first=%lu uart_rx_last=%lu\n",
               eeprom_change_batches,eeprom_first_step,eeprom_last_step,first_twi,last_twi,first_timer1,last_timer1,first_uart_rx,last_uart_rx);
+            if(soft09) printf("SOFT09_FINE_TIMING phase_ms=%u fine_start_step=%lu first_byte_step=%lu last_byte_step=%lu first_byte_cycle=%llu last_byte_cycle=%llu byte_transitions=%u byte_changes=%u twi_between_bytes=%lu timer1_between_bytes=%lu twi_last_before_first_cycle=%llu twi_first_after_last_cycle=%llu\n",
+              phase_ms,fine_start_step,fine_first_step,fine_last_step,
+              (unsigned long long)fine_first_cycle,(unsigned long long)fine_last_cycle,
+              fine_samples,fine_changed_bytes,fine_twi_last-fine_twi_first,
+              fine_timer_last-fine_timer_first,(unsigned long long)twi_before_first_cycle,
+              (unsigned long long)twi_after_last_cycle);
             return 0;
         }
         if (lcd_ready != 1 || lcd.address_acks == 0 || lcd.data_acks == 0 ||

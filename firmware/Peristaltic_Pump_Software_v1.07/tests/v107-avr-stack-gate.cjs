@@ -10,7 +10,8 @@ const crypto = require('node:crypto');
 
 const active = path.resolve(__dirname, '..');
 const frozen = path.resolve(active, '..', 'Peristaltic_Pump_Software_v1.06');
-const sourceSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
+const sourceSha = 'cd270a9d0652d272970cc9d5fa791946990a355f';
+const frozenSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
 const simavrSha = '13d4ed32433ad7a37bb757b7e0f7dbb5373396c0';
 const headers = {
   'hw-setup-profile.h': '4e4bcc7e13730917c436137edd3ce56d6c09d09e',
@@ -21,10 +22,10 @@ const headers = {
   'v2-parser.h': '1933e7f86d9fc8a4aff4d6c2ac6e2e5714ceafe8'
 };
 const elfs = [
-  { label: '16MHz', clock: 16000000, flash: 26760,
-    sha256: '243b35b05d5509b3a0b4d4c0ab3bfae5ca4d4f49d773e1a8049737655f96eecd' },
-  { label: '8MHz', clock: 8000000, flash: 26756,
-    sha256: '482d7f0cbfc99f87ac30dd360d80b7f3ffd139124919aa1d5c54baae763cbdca' }
+  { label: '16MHz', clock: 16000000, flash: 26768,
+    sha256: 'dad1aa54ef30b29d5347ac86a85a2957eeb05f418383d3e3c684ddaa39691905' },
+  { label: '8MHz', clock: 8000000, flash: 26764,
+    sha256: '6bf2f24f607c2218d74027568e5a704ddd2deef9363bf9923bce3d613d03bd09' }
 ];
 
 function check(condition, message) {
@@ -49,13 +50,13 @@ function sourceGate() {
   const sketch = path.join(active, 'Peristaltic_Pump_Software_v1.07.ino');
   check(blob(sketch) === sourceSha,
     'ACTIVE_SOURCE_CHANGED');
-  check(blob(path.join(frozen, 'Peristaltic_Pump_Software_v1.06.ino')) === sourceSha,
+  check(blob(path.join(frozen, 'Peristaltic_Pump_Software_v1.06.ino')) === frozenSha,
     'FROZEN_SOURCE_CHANGED');
   for (const [file, sha] of Object.entries(headers)) {
     check(blob(path.join(active, file)) === sha && blob(path.join(frozen, file)) === sha,
       `HEADER_SHA_CHANGED ${file}`);
   }
-  console.log('SOURCE_GATE=PASS; V107_AND_FROZEN_V106_UNCHANGED');
+  console.log('SOURCE_GATE=PASS; ACTIVE_V107_SOURCE_PINNED; FROZEN_V106_UNCHANGED');
   const serialMethods = [...fs.readFileSync(sketch, 'utf8').matchAll(/\bSerial\s*\.\s*([A-Za-z_]\w*)\s*\(/g)]
     .map(match => match[1]);
   check(serialMethods.includes('begin') && serialMethods.includes('read') &&

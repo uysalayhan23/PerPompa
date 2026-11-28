@@ -11,7 +11,7 @@ const target = path.resolve(__dirname, '..');
 const sketchFile = path.join(target, 'Peristaltic_Pump_Software_v1.07.ino');
 const bytes = fs.readFileSync(sketchFile);
 const sha = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-const sourceSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
+const sourceSha = 'cd270a9d0652d272970cc9d5fa791946990a355f';
 if (sha !== sourceSha) {
   console.error('SOURCE_CHANGED: v1.07 source SHA gate BLOCKED', sha);
   process.exit(2);

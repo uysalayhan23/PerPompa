@@ -1,5 +1,7 @@
 # PerPompa v1.06 I²C LCD — Windows AVR kabul kanıtı
 
+**TARİHSEL BELGE BAŞLIĞI:** Aşağıdaki 3 Kasım v1.06 ve 28 Kasım SOFT-04–08 kayıtları özgün kaynak ve ELF SHA'larına bağlıdır. **Güncel aktif v1.07** yalnız SOFT-09 kapsamındaki kanıtlı `ClickEncoder::getButton()` yarış düzeltmesinden sonra Git blob `cd270a9d0652d272970cc9d5fa791946990a355f` olmuştur; **donmuş v1.06** `.ino` `957f963c1d4f59a04f18a896e9f6c92890061a49` korunur. Güncel SOFT-09 kabul kaydı bu belgenin sonunda ayrı tutulur; aşağıdaki tarihsel bölümlerin SHA değerleri güncellenmez.
+
 **Kanıt kaynağı:** 2026-11-03 tarihinde Windows PowerShell'de çalıştırılan `Build-And-Compile-I2C.ps1` çıktısı kullanıcı tarafından paylaşıldı. Bu metin, gerçek cihaz üzerinde yapılan test değildir.
 
 - `PINNED_V105_SHA=b737292fdf33eec5aa62dac662d698f0dc705c01`
@@ -151,3 +153,28 @@ Yalnız *bu daha uzun simülasyon yolu* için `VIRTUAL_LCD_SIM=2/2 PASS` ve `LCD
 **Negatif kanıt kapsamı:** Aynı geçerli başlangıç görüntüsünde son Save klik kaldırılınca EEPROM'un **1.024/1.024** baytı korundu (2/2). `Gate::boot` ile `kLocked` olduğu doğrulanan kasıtlı bozuk witness A görüntüsünde Save kliki verildi; kayıt **reddedildi**, EEPROM'un **1.024/1.024** baytı korundu (2/2). Negatifler yalnız dijital yazılım simülasyonu ve kaynak-doğrulama kanıtıdır; eski 48/48 güvensiz recovery adayı **DO_NOT_PROMOTE** kalır.
 
 **Güvenlik sınırı ve açık kesişim:** İlk/son EEPROM farkı, her **1024 AVR komutundaki** anlık simavr EEPROM görüntüsünden çıkarılır. Bu dar örnekleme, EEPROM'un gerçek **EEPE zamanlamasını**, brownout/güç kesmesi sırasını veya gerçek zamanlı TWI kesme eşzamanlılığını vermez. Kayıt aralığında TWI ISR delta **0** gözlendi; o kesişim için **PASS YOK**, `NOT_OBSERVED` olarak tutuldu. Timer1 ISR aralıktaki delta 16/8 MHz `1/0`, UART RX `0/0`; 20 RX daha önce tamamlanmıştı. `ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN`, `REAL_STACK_PEAK=NOT_RUN`, `EEPROM_REAL_WRITE_TIMING=NOT_RUN`, `EEPROM_POWER_CUT=NOT_RUN`, `17/48 REVIEW`, `31/48 SERVICE_HOLD`, eski `48/48 DO_NOT_PROMOTE`, `G01–G10 NOT_RUN`, `PHYSICAL_NOT_RUN` ve **`RELEASE_BLOCKED`** aynı kaldı. SOFT-09 yalnız yazılım simülasyonunda gözlenmeyen TWI/Timer1 kayıt-kesişiminin hedefli uyaran/izlenebilirlik çalışmasıdır.
+
+## 2026-11-28 — SOFT-09 yeni aktif v1.07: Timer1/encoder tıklama yarışının kanıtı ve atomik onarım
+
+**Başlangıçta başarısızlık — saklanmadı:** SOFT-08'de kullanılan eski üretim kaynak Git blob'u `957f963c1d4f59a04f18a896e9f6c92890061a49` ve onun **8 MHz** ELF SHA256'sı `482d7f0cbfc99f87ac30dd360d80b7f3ffd139124919aa1d5c54baae763cbdca` kullanılarak, meşru son `Save Sett.` düğme basma zamanının 25 farklı fazı denendi. **9/25 fazda SAVE başarısız**: Timer1 ISR `ClickEncoder::service()` içinde `Clicked=5` ürettiği sırada `getButton()` ilk okuması `Open=0` görmüş, ikinci `button` kontrolü `Held` olmadığı için yeni `Clicked` olayını `Open` ile silmişti. `avr-objdump` ana kodunda `0x3e02` ilk `ld`, `0x3e06` ikinci `ld`, devamında `std` temizleme yolunu gösterdi. Gerçek GPIO giriş dizisi/Cal. `1000→1001`/menü `8` doğruydu. Eski 8 MHz kaynak **faz 0** Save ve beklenen committed görüntüyü verdi; **faz 11** geçerli tıklamayı kaybetti, `in_action=0`, EEPROM görüntüsü **1024/1024 başlangıçla aynı** kaldı. Bu tarihsel kaynak negatifi **yeni PASS olarak yeniden adlandırılmadı**.
+
+**Dar düzeltme:** Yalnız [aktif v1.07 `.ino`](Peristaltic_Pump_Software_v1.07.ino) içinde `#ifdef __AVR__` ile `util/atomic.h` ve `ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { b = encoder->getButton(); }` kullanıldı. Host şubesinde mevcut `getButton()` çağrısı korundu. Timer1 ISR, encoder kütüphanesi, EEPROM kayıt kodu/formatı, dozaj matematiği, LCD, motor pinleri ve v1.06'nın **29 donmuş dosyası** değiştirilmedi. Yeni kaynak Git blob SHA **`cd270a9d0652d272970cc9d5fa791946990a355f`**; eski `957f963...` bundan sonra **güncel v1.07** olarak anılmaz.
+
+| Güncel SOFT-09 AVR derleme/analiz | 16 MHz | 8 MHz |
+|---|---|---|
+| Gerçek yeni AVR derleme | `PASS` | `PASS` |
+| ELF SHA256 | `dad1aa54ef30b29d5347ac86a85a2957eeb05f418383d3e3c684ddaa39691905` | `6bf2f24f607c2218d74027568e5a704ddd2deef9363bf9923bce3d613d03bd09` |
+| Flash / 30.720 | `26.768` | `26.764` |
+| Statik SRAM / 2.048 | `1.362` | `1.362` |
+| Derleyici uyarısı | `22 / REVIEW` | `22 / REVIEW` |
+| Operatör EEPROM kayıt faz taraması | `25/25 SIM PASS` | `25/25 SIM PASS` |
+| Her başarılı fazda EEPROM oraklı görüntü | `1.024/1.024` | `1.024/1.024` |
+| Görünür geçici EEPROM bayt geçişi / son görüntü bayt farkı | `31 / 30` | `31 / 30` |
+| EEPROM bayt geçişleri arasında TWI ISR | `0/25 faz / NOT_OBSERVED` | `0/25 faz / NOT_OBSERVED` |
+| EEPROM bayt geçişleri arasında Timer1 ISR gözlenen faz | `15/25` | `25/25` |
+
+**Yeni testin tekrar üretimi:** [v107-avr-compile-gate.cjs](tests/v107-avr-compile-gate.cjs) yeni `.ino` blob'unu ve değişmemiş v1.06'yı **ayrı** doğrular; 8/16 MHz gerçek AVR yeniden derlemesi **2/2 PASS**. [v107-avr-isr-inventory.cjs](tests/v107-avr-isr-inventory.cjs) güncel ELF için **2/2 PASS**, EEPROM READY yine varsayılan zayıf alias; tüm ISR yolları hâlâ açık. [v107-avr-stack-gate.cjs](tests/v107-avr-stack-gate.cjs) aynı ELF'lerde sınırlı 2 milyon-komut ISR/stack ve 4 milyon-komut sanal LCD pozitif/negatif regresyon **2/2 PASS**; bunlar gerçek kartın stack tepe kanıtı değildir. Host [v107-safety-gate.cjs](tests/v107-safety-gate.cjs) gerçek `setup()/loop()` üzerinden **208/208 HOST_CPP PASS** ve **16/16 kasıtlı mutant yakalandı**. Yeni derlemelerde eskiye göre **8 bayt Flash artışı**, statik SRAM aynı.
+
+[v107-avr-eeprom-gate.cjs](tests/v107-avr-eeprom-gate.cjs) ile güncel AVR ELF 16 MHz ve 8 MHz verilerek önce SOFT-08'in **6 kayıt/no-save/bozuk-witness senaryosu** yeniden PASS alındı. Üçüncü opsiyonel argüman olarak **yalnız SHA-kilitli eski 8 MHz ELF** sağlandığında `--soft09-timing` probu 25 faz ×2 profil = **50/50 yeni sınırlı AVR simülasyonu PASS** yaptı. Eski 8 MHz ELF'de de **25/25 zaman fazı tekrar çalıştırıldı**: **16 Save, 9 Clicked kaybı** beklendiği gibi yeniden üretildi (faz `0` Save / `11` kayıp); bu **negatif yakalama**, eski firmware için PASS değildir. Üçüncü ELF verilmezse SOFT-09 faz taraması `NOT_RUN` bildirilir. Bu QA aracı `.ino`/header'ları yeniden yazmaz; donmuş v1.06 firmware'i hiçbir yerde yürürlükteki sürüm diye sunmaz.
+
+**Kanıtın ölçüm sınırı:** SOFT-09 simavr EEPROM görüntüsünü komut adımlarında yoklar; **31 görünür geçiş, gerçek ATmega328P `EEPE` programlama zamanının 31 ölçümü değildir**. İlk/son bayt geçişleri arasında TWI ISR `0` gözlemi, gerçek TWI/EEPROM çakışması veya bütün olası kesme sıraları için PASS vermez. Timer1 olayı bazı simülasyon fazlarında gözlenmiştir; yalnız `getButton()` tüketim yarışı için ispatlanan karşıt örnek giderilmiştir. Güç kesintisi/brownout, motor/STOP fiziksel gecikmesi, tüm ISR yolları, gerçek stack tepe, G01–G10 ve ekipman fiziksel kabulü **NOT_RUN/REVIEW** kalır. **EEPROM P0-04: 17/48 REVIEW, 31/48 SERVICE_HOLD; güvensiz eski 48/48 DO_NOT_PROMOTE; PHYSICAL_NOT_RUN; RELEASE_BLOCKED.** GitHub Actions/branch/force-push kullanılmaz. Bir sonraki tek yazılım işi **SOFT-10 STOP/encoder ortak-olay AVR regresyon QA**; yeni kaynak kusuru olmadan ek firmware yaması yok.

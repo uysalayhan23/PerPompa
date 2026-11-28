@@ -10,7 +10,8 @@ const cp = require('node:child_process');
 
 const active = path.resolve(__dirname, '..');
 const frozen = path.resolve(active, '..', 'Peristaltic_Pump_Software_v1.06');
-const sourceSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
+const sourceSha = 'cd270a9d0652d272970cc9d5fa791946990a355f';
+const frozenSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
 const headers = {
   'hw-setup-profile.h': '4e4bcc7e13730917c436137edd3ce56d6c09d09e',
   'hw-setup-runtime.h': '574920f1228bc7db9237a816a3a6fab7dce85eb2',
@@ -47,7 +48,7 @@ let temp;
 try {
   const sketch = path.join(active, 'Peristaltic_Pump_Software_v1.07.ino');
   const frozenSketch = path.join(frozen, 'Peristaltic_Pump_Software_v1.06.ino');
-  checked(blob(sketch) === sourceSha && blob(frozenSketch) === sourceSha,
+  checked(blob(sketch) === sourceSha && blob(frozenSketch) === frozenSha,
     'SOURCE_SHA_OR_FROZEN_REFERENCE_CHANGED');
   for (const [file, sha] of Object.entries(headers)) {
     checked(blob(path.join(active, file)) === sha && blob(path.join(frozen, file)) === sha,

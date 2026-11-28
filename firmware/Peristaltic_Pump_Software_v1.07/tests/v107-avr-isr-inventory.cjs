@@ -9,7 +9,8 @@ const cp = require('node:child_process');
 
 const active = path.resolve(__dirname, '..');
 const frozen = path.resolve(active, '..', 'Peristaltic_Pump_Software_v1.06');
-const sourceSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
+const sourceSha = 'cd270a9d0652d272970cc9d5fa791946990a355f';
+const frozenSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
 const headers = {
   'hw-setup-profile.h': '4e4bcc7e13730917c436137edd3ce56d6c09d09e',
   'hw-setup-runtime.h': '574920f1228bc7db9237a816a3a6fab7dce85eb2',
@@ -21,8 +22,8 @@ const headers = {
 // Exact ELFs observed from isolated Arduino CLI 1.6.0 + arduino:avr 1.8.8
 // with the dependency pins described in AVR_ACCEPTANCE.md on 2026-11-28.
 const profileElfs = {
-  '16MHz': { sha256: '243b35b05d5509b3a0b4d4c0ab3bfae5ca4d4f49d773e1a8049737655f96eecd', flash: 26760 },
-  '8MHz': { sha256: '482d7f0cbfc99f87ac30dd360d80b7f3ffd139124919aa1d5c54baae763cbdca', flash: 26756 }
+  '16MHz': { sha256: 'dad1aa54ef30b29d5347ac86a85a2957eeb05f418383d3e3c684ddaa39691905', flash: 26768 },
+  '8MHz': { sha256: '6bf2f24f607c2218d74027568e5a704ddd2deef9363bf9923bce3d613d03bd09', flash: 26764 }
 };
 // ATmega328P iom328p.h vector numbers, checked against installed AVR libc.
 const activeVectors = new Map([
@@ -48,7 +49,7 @@ function execute(executable, args) {
 function verifySource() {
   assert(gitBlob(path.join(active, 'Peristaltic_Pump_Software_v1.07.ino')) === sourceSha,
     'SOURCE_SHA_MISMATCH');
-  assert(gitBlob(path.join(frozen, 'Peristaltic_Pump_Software_v1.06.ino')) === sourceSha,
+  assert(gitBlob(path.join(frozen, 'Peristaltic_Pump_Software_v1.06.ino')) === frozenSha,
     'FROZEN_SOURCE_SHA_MISMATCH');
   for (const [name, sha] of Object.entries(headers)) {
     assert(gitBlob(path.join(active, name)) === sha && gitBlob(path.join(frozen, name)) === sha,
@@ -146,7 +147,7 @@ try {
       count += 1;
     }
     assert(count === 2, 'ELF_PROFILE_COUNT_MISMATCH');
-    console.log('ELF_ISR_INVENTORY=2/2 PASS; SOURCE_SHA=957f963c1d4f59a04f18a896e9f6c92890061a49');
+    console.log(`ELF_ISR_INVENTORY=2/2 PASS; SOURCE_SHA=${sourceSha}; FROZEN_V106_SHA=${frozenSha}`);
     console.log('ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN; REAL_STACK_PEAK=NOT_RUN; EEPROM_POWER_CUT=NOT_RUN; PHYSICAL_NOT_RUN; RELEASE_BLOCKED');
   }
 } catch (error) {

@@ -5,6 +5,9 @@
 #include <ClickEncoder.h> //https://github.com/0xPIT/encoder/blob/master/README.md -> Encoder processing (timer based)
 #include <TimerOne.h> //required for ClickEncoder.h 
 #include <EEPROM.h> //write and read EEPROM (to save and load settings)
+#ifdef __AVR__
+#include <util/atomic.h> //keep Timer1 encoder events atomic during getButton() consume
+#endif
 #include <stdio.h>
 #include <string.h>
 #include "hw-setup-runtime.h"
@@ -300,7 +303,14 @@ if (encoder_button_down){
   encoder_button_pending = true;
   encoder_button_low_ms = millis();
 }
-ClickEncoder::Button b = encoder->getButton();
+ClickEncoder::Button b;
+#ifdef __AVR__
+ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+  b = encoder->getButton();
+}
+#else
+b = encoder->getButton();
+#endif
   if (menu_number_1 == 11 && b != ClickEncoder::Open) {
     if (b == ClickEncoder::Clicked) {
       if (!hwUiActive) {
