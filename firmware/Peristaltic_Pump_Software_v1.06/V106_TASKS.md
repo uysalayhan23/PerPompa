@@ -1,3 +1,12 @@
+## 2026-11-28 ACCEPTANCE-01 — main-only / no Actions / kabul planı
+
+- Kullanıcı kararı: **GitHub Actions kesinlikle kullanılmayacak**, yeni branch oluşturulmayacak; yetkili tek dal `main`. Geçmiş 50 Actions koşu izni yeni çalışma için geçerli değildir. Work/Codex/force-push yok; her commit `[skip ci]` ve uzak HEAD/blob kontrolü.
+- Güncel v1.06 `.ino` blob `957f963c1d4f59a04f18a896e9f6c92890061a49` ve v1.05 referans blob `b737292fdf33eec5aa62dac662d698f0dc705c01` korunur; .ino/header yaması yok.
+- [ACCEPTANCE_PLAN_STOP_EEPROM_RESET.md](ACCEPTANCE_PLAN_STOP_EEPROM_RESET.md) STOP, EEPROM, reset, watchdog ve elektrik varyantları için **kabul hazırlığıdır**. Test çalıştırılmadı; `T_STOP_MAX` ve diğer eşikler G01/G02 onayı bekler. Önceki AVR/native ve nominal simAVR PASS yalnız tarihseldir; G01–G10 NOT_RUN, tüm ISR/stack REVIEW, fiziksel NOT_RUN, RELEASE_BLOCKED.
+- **Tek sıradaki karar işi:** G01/G02 bağlamında ürünün güvenli durma ve yeniden başlama sınırlarını, EEPROM veri kaybı toleransını ve watchdog gereksinimini onaylat; sonra hedefli test kapsamı planlanabilir. Firmware'e yeni kusur kanıtı olmadan dokunma.
+
+---
+
 ## 2026-11-28 POL-01 — kullanıcı onaylı sürüm yetkisi (güncel durum, tarihsel satırları değiştirmez)
 
 - **Yetkili aktif geliştirme hedefi v1.06 I²C LCD**; v1.05 **korunmuş referans**, v1.04 **kilitli arşiv**. Kök `AGENTS.md` ve kilitli v1.05 manifestosunun POL-01 devir ekleri aynı güvenlik/test kapılarını sürdürür.

@@ -6,6 +6,8 @@ Arduino Pro Mini ile çalışan peristaltik pompa için yazılım, Türkçe kull
 
 **28 Kasım 2026 kullanıcı onaylı POL-01:** Aktif **geliştirme hedefi v1.06 (I²C LCD)**, v1.05 **korunmuş referans**, v1.04 **değiştirilemez arşiv**. Bu değişim üretim onayı değildir; `PHYSICAL_NOT_RUN`, G01–G10 `NOT_RUN`, `RELEASE_BLOCKED` korunur.
 
+**Repo disiplini:** yalnız `main`; yeni branch yok; GitHub Actions/workflow oluşturma, çalıştırma veya yeniden başlatma kesinlikle yasak. STOP/EEPROM/reset kabul planı: [v1.06 kabul hazırlığı](firmware/Peristaltic_Pump_Software_v1.06/ACCEPTANCE_PLAN_STOP_EEPROM_RESET.md). Bu plan fiziksel test PASS değildir.
+
 Her oturumda önce [AGENTS.md](AGENTS.md), [kilitli v1.05 güvenlik manifestosu ve POL-01 eki](firmware/Peristaltic_Pump_Software_v1.05/REVISION_MANIFEST.md), [v1.06 geliştirme/kanıt durumu](firmware/Peristaltic_Pump_Software_v1.06/README.md) ve [v1.06 görev kaydı](firmware/Peristaltic_Pump_Software_v1.06/V106_TASKS.md) okunur; v1.05 [NEXT_TASK](firmware/Peristaltic_Pump_Software_v1.05/NEXT_TASK.md) ve [TEST_MATRIX](firmware/Peristaltic_Pump_Software_v1.05/TEST_MATRIX.md) geçmiş kayıtları korunur. Canlı `main` HEAD ve iki .ino blob'u yeniden doğrulanmadan işlem yapılmaz.
 
 ## Sürüm politikası
