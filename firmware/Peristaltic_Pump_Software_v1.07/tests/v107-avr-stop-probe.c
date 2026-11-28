@@ -1,4 +1,4 @@
-/* SOFT-10: bounded real-AVR-image simavr STOP + encoder co-event probe.
+/* SOFT-10/SOFT-11: bounded real-AVR-image simavr STOP/Dose + encoder probe.
  * Virtual I2C ACK, synthetic authorized EEPROM, GPIO/UART inputs ONLY.
  * No physical motor, EEPROM write-time, SREG-all-path or stop-latency proof.
  */
@@ -85,8 +85,12 @@ int main(int argc,char **argv) {
   const uint16_t usb_addr=(uint16_t)read_num(argv[8],2047);
   const uint16_t rng_addr=(uint16_t)read_num(argv[9],2047);
   const char *mode=argv[10];const int phase=(int)read_num(argv[11],4);
+  const int dose_mode=!strncmp(mode,"dose_",5);
   if(strcmp(mode,"local")&&strcmp(mode,"remote")&&strcmp(mode,"remote_only")&&
-     strcmp(mode,"remote_fresh")&&strcmp(mode,"usb"))return 2;
+     strcmp(mode,"remote_fresh")&&strcmp(mode,"usb")&&
+     strcmp(mode,"dose_hold_idle")&&strcmp(mode,"dose_hold_stale")&&
+     strcmp(mode,"dose_hold_fresh")&&strcmp(mode,"dose_hold_reclose")&&
+     strcmp(mode,"dose_pulse_reclose")&&strcmp(mode,"dose_remote_overlap"))return 2;
   FILE *f=fopen(argv[1],"rb");if(!f||fseek(f,0,SEEK_END))return 2;
   long length=ftell(f);if(length<20000||length>30720||fseek(f,0,SEEK_SET))return 2;
   uint8_t *flash=malloc((size_t)length);
@@ -120,7 +124,17 @@ int main(int argc,char **argv) {
   if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&ext))return 2;
   const int offset=(phase-2)*20;
   int stop_ms;
-  if(!strcmp(mode,"local")) {
+  if(dose_mode) {
+    add(200,REMOTE,0);
+    stop_ms=250;
+    if(!strcmp(mode,"dose_hold_stale")||!strcmp(mode,"dose_remote_overlap"))
+      button(225+phase*2);
+    if(!strcmp(mode,"dose_hold_fresh"))button(900+phase*20);
+    if(!strcmp(mode,"dose_hold_reclose")||!strcmp(mode,"dose_pulse_reclose")) {
+      add(900,REMOTE,1);add(1050+phase*20,REMOTE,0);
+    }
+    if(!strcmp(mode,"dose_remote_overlap"))add(232+phase*2,REMOTE,1);
+  } else if(!strcmp(mode,"local")) {
     button(200);button(1100+offset);stop_ms=1200+offset;
     add(1050,REMOTE,0);add(1060,REMOTE,1); /* rejected 10ms bounce */
   } else if(!strncmp(mode,"remote",6)) {
@@ -184,7 +198,7 @@ int main(int argc,char **argv) {
     first_action_ms,last_action_stop_ms,step_rises_at_stop,step_rises,
     resumes,resume_ms,step_rises_at_resume,
     at_pre_stop,at_quiet,at_end,ee_diff,lcd.ack);
-  if(!start||!had_action||!started_steps||!at_pre_stop||!at_quiet||!at_end||
+  if(!start||!had_action||!started_steps||(!dose_mode&&!at_pre_stop)||!at_quiet||!at_end||
       !lcd.ack||next_event!=event_count||ee_diff||avr->state!=cpu_Running)return 2;
   return 0;
 }
