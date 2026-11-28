@@ -334,6 +334,49 @@ int main(int argc, char** argv) {
     tick();
     check(in_action && rng_running && hostStepRises == atStop + 1,
           "fresh post-STOP click still starts normally");
+  } else if (test == "remote_dose_hold_latch") {
+    boot(true, true, false, true, true);
+    menu[6].value = 0;
+    steps = 2;
+    delay_us = 625;
+    hostPins[5] = LOW;
+    tick(40); tick(); tick(); tick(); tick();
+    check(hostStepRises == 2 && !in_action && !rng_running && remote_started,
+          "Hold Dose auto-finishes two steps but leaves contact latch active");
+    check(hwSetup.permit(perpompa_hw::kLocalDose, false) ==
+          hwSetup.permit(perpompa_hw::kRemoteDose, false),
+          "current safety permit policy treats valid local and remote paths equally");
+    encoder->button = ClickEncoder::Clicked;
+    tick(); tick(); tick();
+    check(hostStepRises == 4 && !in_action && !rng_running,
+          "fresh local click after Dose performs exactly one additional Dose");
+    hostPins[5] = HIGH;
+    tick(40); tick(); tick();
+    check(!remote_started && hostStepRises == 4 && !rng_running,
+          "later Hold release clears stale remote latch without adding STEP");
+  } else if (test == "remote_dose_hw_inhibit") {
+    boot(true, true, false, true, true);
+    menu[6].value = 0;
+    steps = 2;
+    delay_us = 625;
+    hostPins[5] = LOW;
+    tick(40); tick(); tick(); tick(); tick();
+    check(hostStepRises == 2 && !in_action && remote_started,
+          "initial authorized Hold Dose ends before QA-only inhibit");
+    EEPROM.update(perpompa_hw::kSetupArmAddress, perpompa_hw::kSetupLocked);
+    check(!hwSetup.permit(perpompa_hw::kLocalDose, false) &&
+          !hwSetup.permit(perpompa_hw::kRemoteDose, false),
+          "QA-only invalidated HW arm blocks both path labels");
+    encoder->button = ClickEncoder::Clicked;
+    tick(); tick();
+    check(hostStepRises == 2 && !in_action && !rng_running,
+          "stale remote flag must not bypass hardware inhibit on local click");
+    hostPins[5] = HIGH;
+    tick(40); tick();
+    hostPins[5] = LOW;
+    tick(40); tick(); tick();
+    check(!in_action && !remote_started && hostStepRises == 2 && !rng_running,
+          "fresh remote contact after QA inhibit must also be denied");
   } else if (test == "dose_finish") {
     boot(true, true);
     menu_number_1 = 0;

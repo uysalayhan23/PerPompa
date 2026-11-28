@@ -28,7 +28,8 @@ const cases = [
   'usb_stop', 'usb_bad_crc', 'usb_trailing_data', 'usb_stop_same_batch',
   'usb_zero_rate', 'usb_overflow', 'usb_timeout',
   'remote_boot_low', 'remote_pulse_stop', 'remote_debounce',
-  'remote_hold_stress', 'usb_sequence_stress', 'remote_stale_click', 'dose_finish'
+  'remote_hold_stress', 'usb_sequence_stress', 'remote_stale_click',
+  'remote_dose_hold_latch', 'remote_dose_hw_inhibit', 'dose_finish'
 ];
 const mutations = [
   {
@@ -60,6 +61,12 @@ const mutations = [
     before: 'if (b == ClickEncoder::Clicked && menu_number_1 == 0 && !in_action &&\n    start_action_stop_seen && encoder_button_pending &&',
     after: 'if (false && b == ClickEncoder::Clicked && menu_number_1 == 0 && !in_action &&\n    start_action_stop_seen && encoder_button_pending &&',
     caughtBy: 'remote_stale_click'
+  },
+  {
+    name: 'STALE_REMOTE_LATCH_BYPASSES_HW_INHIBIT',
+    before: 'return migrationBoot==p004_migration_candidate::kNewReady && hwSetup.permit(path,false);',
+    after: 'return migrationBoot==p004_migration_candidate::kNewReady &&\n    (remote_started || hwSetup.permit(path,false));',
+    caughtBy: 'remote_dose_hw_inhibit'
   }
 ];
 

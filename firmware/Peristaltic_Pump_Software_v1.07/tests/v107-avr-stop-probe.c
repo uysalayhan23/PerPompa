@@ -1,4 +1,4 @@
-/* SOFT-10/SOFT-11: bounded real-AVR-image simavr STOP/Dose + encoder probe.
+/* SOFT-10/11/12: bounded real-AVR-image STOP/Dose/permit + encoder probe.
  * Virtual I2C ACK, synthetic authorized EEPROM, GPIO/UART inputs ONLY.
  * No physical motor, EEPROM write-time, SREG-all-path or stop-latency proof.
  */
@@ -90,7 +90,8 @@ int main(int argc,char **argv) {
      strcmp(mode,"remote_fresh")&&strcmp(mode,"usb")&&
      strcmp(mode,"dose_hold_idle")&&strcmp(mode,"dose_hold_stale")&&
      strcmp(mode,"dose_hold_fresh")&&strcmp(mode,"dose_hold_reclose")&&
-     strcmp(mode,"dose_pulse_reclose")&&strcmp(mode,"dose_remote_overlap"))return 2;
+     strcmp(mode,"dose_pulse_reclose")&&strcmp(mode,"dose_remote_overlap")&&
+     strcmp(mode,"dose_hold_fresh_release")&&strcmp(mode,"dose_hold_inhibit"))return 2;
   FILE *f=fopen(argv[1],"rb");if(!f||fseek(f,0,SEEK_END))return 2;
   long length=ftell(f);if(length<20000||length>30720||fseek(f,0,SEEK_SET))return 2;
   uint8_t *flash=malloc((size_t)length);
@@ -129,7 +130,13 @@ int main(int argc,char **argv) {
     stop_ms=250;
     if(!strcmp(mode,"dose_hold_stale")||!strcmp(mode,"dose_remote_overlap"))
       button(225+phase*2);
-    if(!strcmp(mode,"dose_hold_fresh"))button(900+phase*20);
+    if(!strcmp(mode,"dose_hold_fresh")||!strcmp(mode,"dose_hold_fresh_release"))
+      button(900+phase*20);
+    if(!strcmp(mode,"dose_hold_fresh_release"))add(1900,REMOTE,1);
+    if(!strcmp(mode,"dose_hold_inhibit")) {
+      button(1000+phase*20);
+      add(1900,REMOTE,1);add(2100,REMOTE,0);
+    }
     if(!strcmp(mode,"dose_hold_reclose")||!strcmp(mode,"dose_pulse_reclose")) {
       add(900,REMOTE,1);add(1050+phase*20,REMOTE,0);
     }
@@ -151,9 +158,12 @@ int main(int argc,char **argv) {
   unsigned long step_rises=0;
   unsigned long at_quiet=0,at_end=0,at_pre_stop=0;
   unsigned long first_action_ms=0,last_action_stop_ms=0,step_rises_at_stop=0;
+  unsigned first_stop_remote_latched=0;
+  unsigned long first_stop_step_rises=0;
   unsigned long resume_ms=0,step_rises_at_resume=0;
   unsigned resumes=0;
   int had_action=0,was_action=0,started_steps=0;
+  int inhibit_injected=0;
   avr_cycle_count_t start=0;unsigned long steps=0;
   for(;steps<110000000u&&avr->state==cpu_Running;steps++) {
     if(!start&&avr->data[lcd_addr]==1)start=avr->cycle;
@@ -170,6 +180,14 @@ int main(int argc,char **argv) {
           avr_raise_irq(gpio[ev->kind],ev->value);
         }
       }
+      if(!strcmp(mode,"dose_hold_inhibit")&&ms>=850&&!inhibit_injected) {
+        uint8_t contents[1024];
+        avr_eeprom_desc_t state={.ee=contents,.offset=0,.size=1024};
+        if(avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&state)||contents[64]!=0x6c)return 2;
+        contents[64]=0x00;
+        if(avr_ioctl(avr,AVR_IOCTL_EEPROM_SET,&state))return 2;
+        inhibit_injected=1;
+      }
       if(ms>=3000)break;
       if(ms==((unsigned long)stop_ms-150u)&&!at_pre_stop)at_pre_stop=step_rises;
       if(ms>=((unsigned long)stop_ms+150u)&&!at_quiet)at_quiet=step_rises;
@@ -180,6 +198,10 @@ int main(int argc,char **argv) {
         resume_ms=ms;step_rises_at_resume=step_rises;resumes++;
       }
       if(had_action&&was_action&&!action) {
+        if(!last_action_stop_ms) {
+          first_stop_remote_latched=avr->data[remote_addr]!=0;
+          first_stop_step_rises=step_rises;
+        }
         last_action_stop_ms=ms;step_rises_at_stop=step_rises;
       }
       was_action=action;
@@ -191,14 +213,18 @@ int main(int argc,char **argv) {
   }
   ee.ee=after;if(avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&ee))return 2;
   unsigned ee_diff=0;for(unsigned i=0;i<1024;i++)if(before[i]!=after[i])ee_diff++;
-  printf("SOFT10_RESULT mode=%s phase=%d events=%d/%d instructions=%lu lcd=%u menu=%u action=%u remote_started=%u usb_start=%u rng=%u rng_port=%u step_port=%u first_action_ms=%lu last_stop_ms=%lu step_rises_at_stop=%lu step_rises=%lu resumes=%u resume_ms=%lu step_rises_at_resume=%lu pre_stop_rises=%lu quiet_rises=%lu end_rises=%lu eeprom_changed=%u i2c_acks=%lu\n",
+  printf("SOFT10_RESULT mode=%s phase=%d events=%d/%d instructions=%lu lcd=%u menu=%u action=%u remote_started=%u usb_start=%u rng=%u rng_port=%u step_port=%u first_action_ms=%lu last_stop_ms=%lu step_rises_at_stop=%lu step_rises=%lu resumes=%u resume_ms=%lu step_rises_at_resume=%lu pre_stop_rises=%lu quiet_rises=%lu end_rises=%lu eeprom_changed=%u i2c_acks=%lu inhibit_injected=%u first_stop_remote_latched=%u first_stop_step_rises=%lu\n",
     mode,phase,next_event,event_count,steps,avr->data[lcd_addr],word(avr,menu_addr),
     avr->data[action_addr],avr->data[remote_addr],avr->data[usb_addr],
     avr->data[rng_addr],(avr->data[0x28]&1)!=0,(avr->data[0x2b]&(1<<7))!=0,
     first_action_ms,last_action_stop_ms,step_rises_at_stop,step_rises,
     resumes,resume_ms,step_rises_at_resume,
-    at_pre_stop,at_quiet,at_end,ee_diff,lcd.ack);
+    at_pre_stop,at_quiet,at_end,ee_diff,lcd.ack,inhibit_injected,
+    first_stop_remote_latched,first_stop_step_rises);
   if(!start||!had_action||!started_steps||(!dose_mode&&!at_pre_stop)||!at_quiet||!at_end||
-      !lcd.ack||next_event!=event_count||ee_diff||avr->state!=cpu_Running)return 2;
+      !lcd.ack||next_event!=event_count||
+      ee_diff!=(!strcmp(mode,"dose_hold_inhibit")?1u:0u)||
+      inhibit_injected!=(!strcmp(mode,"dose_hold_inhibit")?1:0)||
+      avr->state!=cpu_Running)return 2;
   return 0;
 }
