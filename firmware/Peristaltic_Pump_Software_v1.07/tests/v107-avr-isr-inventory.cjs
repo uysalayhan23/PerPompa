@@ -9,7 +9,7 @@ const cp = require('node:child_process');
 
 const active = path.resolve(__dirname, '..');
 const frozen = path.resolve(active, '..', 'Peristaltic_Pump_Software_v1.06');
-const sourceSha = 'cd270a9d0652d272970cc9d5fa791946990a355f';
+const sourceSha = '42ee8972a71a08c810d5e67ef7ab039053ba32a6';
 const frozenSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
 const headers = {
   'hw-setup-profile.h': '4e4bcc7e13730917c436137edd3ce56d6c09d09e',
@@ -22,8 +22,8 @@ const headers = {
 // Exact ELFs observed from isolated Arduino CLI 1.6.0 + arduino:avr 1.8.8
 // with the dependency pins described in AVR_ACCEPTANCE.md on 2026-11-28.
 const profileElfs = {
-  '16MHz': { sha256: 'dad1aa54ef30b29d5347ac86a85a2957eeb05f418383d3e3c684ddaa39691905', flash: 26768 },
-  '8MHz': { sha256: '6bf2f24f607c2218d74027568e5a704ddd2deef9363bf9923bce3d613d03bd09', flash: 26764 }
+  '16MHz': { sha256: '6cc21e2d61d7327b223760f40845122fe6b569d3c3d098bdc6b58fac6355449f', flash: 26992 },
+  '8MHz': { sha256: 'e258f3c1c865e86c257c11b937e7fca8ebdb1841576e17ec747e38c48913b01c', flash: 26988 }
 };
 // ATmega328P iom328p.h vector numbers, checked against installed AVR libc.
 const activeVectors = new Map([
@@ -92,7 +92,7 @@ function analyzeSizes(sizeText, expectedFlash) {
   const flash = section('.text') + section('.data');
   const sram = section('.data') + section('.bss');
   assert(flash === expectedFlash, `FLASH_CHANGED ${flash}`);
-  assert(sram === 1362, `STATIC_SRAM_CHANGED ${sram}`);
+  assert(sram === 1371, `STATIC_SRAM_CHANGED ${sram}`);
   return { flash, sram, staticFree: 2048 - sram };
 }
 function timer1UsesIndirectCallback(disassembly) {

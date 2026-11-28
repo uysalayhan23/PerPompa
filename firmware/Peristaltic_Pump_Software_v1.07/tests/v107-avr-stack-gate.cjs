@@ -10,7 +10,7 @@ const crypto = require('node:crypto');
 
 const active = path.resolve(__dirname, '..');
 const frozen = path.resolve(active, '..', 'Peristaltic_Pump_Software_v1.06');
-const sourceSha = 'cd270a9d0652d272970cc9d5fa791946990a355f';
+const sourceSha = '42ee8972a71a08c810d5e67ef7ab039053ba32a6';
 const frozenSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
 const simavrSha = '13d4ed32433ad7a37bb757b7e0f7dbb5373396c0';
 const headers = {
@@ -22,10 +22,10 @@ const headers = {
   'v2-parser.h': '1933e7f86d9fc8a4aff4d6c2ac6e2e5714ceafe8'
 };
 const elfs = [
-  { label: '16MHz', clock: 16000000, flash: 26768,
-    sha256: 'dad1aa54ef30b29d5347ac86a85a2957eeb05f418383d3e3c684ddaa39691905' },
-  { label: '8MHz', clock: 8000000, flash: 26764,
-    sha256: '6bf2f24f607c2218d74027568e5a704ddd2deef9363bf9923bce3d613d03bd09' }
+  { label: '16MHz', clock: 16000000, flash: 26992,
+    sha256: '6cc21e2d61d7327b223760f40845122fe6b569d3c3d098bdc6b58fac6355449f' },
+  { label: '8MHz', clock: 8000000, flash: 26988,
+    sha256: 'e258f3c1c865e86c257c11b937e7fca8ebdb1841576e17ec747e38c48913b01c' }
 ];
 
 function check(condition, message) {
@@ -150,9 +150,9 @@ try {
       number('heap_collision') === 0 && number('injected_uart') === 20 &&
       number('uart_rx') === 20 && number('timer1') > 0 &&
       number('timer0') > 0 && number('twi') > 0 &&
-      number('highest_brkval') === 0x066b && number('min_sim_heap_gap') === 426,
+      number('highest_brkval') === 0x0674 && number('min_sim_heap_gap') === 417,
     `BOUNDED_SIM_OBSERVATION_CHANGED ${profile.label}`);
-    console.log(`${profile.label}_BOUNDED_SIM=PASS INSTRUCTIONS=2000000 MIN_COMPLETED_SP=0x07fc SIM_HEAP_GAP_OBSERVED_MIN=426 UART_RX=20/20 TIMER1_ISR=${number('timer1')} TIMER0_ISR=${number('timer0')} TWI_ISR=${number('twi')} UART_UDRE_ISR=${number('uart_udre')} SPH_SPL_PAIRS=${number('completed_pairs')}`);
+    console.log(`${profile.label}_BOUNDED_SIM=PASS INSTRUCTIONS=2000000 MIN_COMPLETED_SP=0x07fc SIM_HEAP_GAP_OBSERVED_MIN=417 UART_RX=20/20 TIMER1_ISR=${number('timer1')} TIMER0_ISR=${number('timer0')} TWI_ISR=${number('twi')} UART_UDRE_ISR=${number('uart_udre')} SPH_SPL_PAIRS=${number('completed_pairs')}`);
 
     // SOFT-07: a minimal PCF8574-like I2C ACK/latch stand-in opens the LCD
     // software success path; it does NOT model a real I2C backpack or display.
@@ -164,7 +164,7 @@ try {
     const extendedSP = readResult(virtualResult).number;
     const lcd = readLcd(virtualResult);
     const expectedSp = profile.label === '16MHz' ? 0x07ce : 0x07c4;
-    const expectedGap = profile.label === '16MHz' ? 355 : 345;
+    const expectedGap = profile.label === '16MHz' ? 346 : 336;
     check(extendedSP('instructions') === 4000000 && extendedSP('min_completed_sp') === expectedSp &&
       extendedSP('min_sim_heap_gap') === expectedGap && extendedSP('completed_pairs') === 30 &&
       extendedSP('interim_skipped') === 29 && extendedSP('pending_pair') === 0 &&

@@ -308,6 +308,32 @@ int main(int argc, char** argv) {
       check(hostStepRises == beforeStop && !usb_start,
             "no USB restart without a fresh valid frame");
     }
+  } else if (test == "remote_stale_click") {
+    boot(true, true, false, true, true);
+    hostPins[5] = LOW;
+    tick(40); tick(); tick();
+    check(in_action && remote_started && rng_running,
+          "stable Hold contact starts before local button event");
+    hostPins[2] = LOW;
+    tick(10);
+    check(encoder_button_pending, "pre-STOP encoder press is recorded");
+    hostPins[2] = HIGH;
+    hostPins[5] = HIGH;
+    tick(40); tick();
+    check(!in_action && !remote_started && !rng_running,
+          "Hold release exits before delayed local Clicked event");
+    const int atStop = hostStepRises;
+    encoder->button = ClickEncoder::Clicked;
+    tick(); tick();
+    check(!in_action && !rng_running && hostStepRises == atStop,
+          "delayed pre-STOP click cannot restart motor");
+    hostPins[2] = LOW;
+    tick(10);
+    hostPins[2] = HIGH;
+    encoder->button = ClickEncoder::Clicked;
+    tick();
+    check(in_action && rng_running && hostStepRises == atStop + 1,
+          "fresh post-STOP click still starts normally");
   } else if (test == "dose_finish") {
     boot(true, true);
     menu_number_1 = 0;

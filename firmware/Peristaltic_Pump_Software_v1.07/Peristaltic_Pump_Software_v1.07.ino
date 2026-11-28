@@ -32,14 +32,18 @@ bool lcd_init_ok = false;
 #define ENCODER_MIN_STEP_MS 5
 #define ENCODER_REVERSE_GUARD_MS 25
 #define ENCODER_BUTTON_GUARD_MS 80
+#define ENCODER_STALE_STOP_CLICK_MS 1000UL
 ClickEncoder *encoder;
 int8_t encoder_step = 0;
 int8_t encoder_last_direction = 0;
 unsigned long encoder_last_step_ms = 0;
 unsigned long encoder_button_low_ms = 0;
+unsigned long encoder_button_press_start_ms = 0;
 unsigned long encoder_button_event_ms = 0;
 bool encoder_button_pending = false;
 bool encoder_hold_handled = false;
+unsigned long last_start_action_stop_ms = 0;
+bool start_action_stop_seen = false;
 
 //REMOTE START/STOP -----------------------------------------------------------------------
 #define REMOTE_PIN 5
@@ -300,6 +304,7 @@ void loop() {
 
 bool encoder_button_down = (digitalRead(ENCODER_PIN_BUTTON) == LOW);
 if (encoder_button_down){
+  if (!encoder_button_pending) encoder_button_press_start_ms = millis();
   encoder_button_pending = true;
   encoder_button_low_ms = millis();
 }
@@ -311,6 +316,17 @@ ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
 #else
 b = encoder->getButton();
 #endif
+// A delayed Clicked that physically began before a Remote/automatic STOP is
+// not a fresh local START. ClickEncoder may report it after the STOP path.
+if (b == ClickEncoder::Clicked && menu_number_1 == 0 && !in_action &&
+    start_action_stop_seen && encoder_button_pending &&
+    (uint32_t)(millis() - last_start_action_stop_ms) <= ENCODER_STALE_STOP_CLICK_MS &&
+    (uint32_t)(last_start_action_stop_ms - encoder_button_press_start_ms) <=
+      ENCODER_STALE_STOP_CLICK_MS) {
+  b = ClickEncoder::Open;
+  encoder_button_pending = false;
+  encoder_button_event_ms = millis();
+}
   if (menu_number_1 == 11 && b != ClickEncoder::Open) {
     if (b == ClickEncoder::Clicked) {
       if (!hwUiActive) {
@@ -786,6 +802,10 @@ void pump(int _delay_us) {
 //_____________________________________________________________________________________________
 
 void exit_action_menu(){
+   if (menu_number_1 == 0) {
+     last_start_action_stop_ms = millis();
+     start_action_stop_seen = true;
+   }
    migrationReviewAccepted=false;
    usbParser.reset();
    usbDropUntilEmpty=false;

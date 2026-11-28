@@ -11,7 +11,7 @@ const target = path.resolve(__dirname, '..');
 const sketchFile = path.join(target, 'Peristaltic_Pump_Software_v1.07.ino');
 const bytes = fs.readFileSync(sketchFile);
 const sha = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-const sourceSha = 'cd270a9d0652d272970cc9d5fa791946990a355f';
+const sourceSha = '42ee8972a71a08c810d5e67ef7ab039053ba32a6';
 if (sha !== sourceSha) {
   console.error('SOURCE_CHANGED: v1.07 source SHA gate BLOCKED', sha);
   process.exit(2);
@@ -28,7 +28,7 @@ const cases = [
   'usb_stop', 'usb_bad_crc', 'usb_trailing_data', 'usb_stop_same_batch',
   'usb_zero_rate', 'usb_overflow', 'usb_timeout',
   'remote_boot_low', 'remote_pulse_stop', 'remote_debounce',
-  'remote_hold_stress', 'usb_sequence_stress', 'dose_finish'
+  'remote_hold_stress', 'usb_sequence_stress', 'remote_stale_click', 'dose_finish'
 ];
 const mutations = [
   {
@@ -54,6 +54,12 @@ const mutations = [
     before: 'void remote_stop(){\n  if (in_action && menu_number_1 == 0){',
     after: 'void remote_stop(){\n  if (false && menu_number_1 == 0){',
     caughtBy: 'remote_hold_stress'
+  },
+  {
+    name: 'STALE_PRE_STOP_CLICK_UNFILTERED',
+    before: 'if (b == ClickEncoder::Clicked && menu_number_1 == 0 && !in_action &&\n    start_action_stop_seen && encoder_button_pending &&',
+    after: 'if (false && b == ClickEncoder::Clicked && menu_number_1 == 0 && !in_action &&\n    start_action_stop_seen && encoder_button_pending &&',
+    caughtBy: 'remote_stale_click'
   }
 ];
 
