@@ -1,3 +1,13 @@
+## 2026-11-28 G01-USE-02 — birden fazla proses sıvısına açık tasarım kapsamı
+
+- **Kullanıcı kararı:** İlk sıvı henüz bilinmiyor; farklı proses sıvıları kullanılacak. Onaylanan, **sıvı bazında nitelendirme yaklaşımıdır**; tek cihazın tüm sıvılara uyumu veya ortak hattan sıvı değişimi onaylanmış değildir.
+- **Kabul planı:** [ACCEPTANCE_PLAN_STOP_EEPROM_RESET.md](ACCEPTANCE_PLAN_STOP_EEPROM_RESET.md) içinde `G01-FLD-01` sıvı/uygulama kayıt alanları ve `AC-FLD-01/02/03` kimyasal uyum, metroloji, sıvı değişimi/kalıntı kapıları açıldı. Bunlar **dokümantasyon gereksinimi**, firmware profil menüsü/özelliği değildir.
+- Sıvı, konsantrasyon, tehlike, basınç, viskozite, sıcaklık, ıslak hat ve doğruluk sınırları **UNDEFINED/REVIEW**; G01–G10 `NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED`. Hiçbir sıvı uyumlu/onaylı ilan edilmedi.
+- **Korunanlar:** Kullanıcının reset sonrası yeni START seçimi 1; v1.06 aktif firmware ve kaynak SHA, v1.05 referans, tarihsel AVR/native QA, EEPROM 17/48 REVIEW + 31/48 SERVICE_HOLD, diğer kabul kilitleri. Yeni test yok; Actions/branch/firmware değişikliği yok.
+- **Tek sonraki somut iş:** G01 için hedef minimum–maksimum **mL/doz** aralığına karar ver; bundan sonra akış/performans zarfı ve sıvı bazlı kabul sınırları planlanabilir.
+
+---
+
 ## 2026-11-28 G01-USE-01 — endüstriyel proses sıvısı dozajlama hedefi
 
 - **Kullanıcı kullanım kararı:** Endüstriyel makinede proses sıvısı dozajlama. **Yalnız kullanım amacı alt maddesi tanımlı**; sıvı tehlike sınıfı, kimyasal uyumluluk, basınç/debi, tolerans ve makine korumaları henüz tanımlanmadı. G01–G10 `NOT_RUN`, `RELEASE_BLOCKED` korunur.

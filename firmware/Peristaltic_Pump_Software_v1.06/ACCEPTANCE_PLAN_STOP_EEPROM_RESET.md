@@ -32,6 +32,24 @@ Bu kullanımın kabul planına etkileri:
 
 **KABUL STATÜSÜ:** G01 kullanım amacı alt maddesi `REQUIREMENT_APPROVED`; G01'in kalan zorunlu alanları, G02/G04/G05/G06 ve G10 `NOT_RUN`. `RELEASE_BLOCKED` aynen korunur.
 
+## 0B. Çoklu proses sıvısı kapsamı — kullanıcı kararı (2026-11-28)
+
+**KARAR G01-USE-02:** İlk proses sıvısı henüz seçilmemiştir; PerPompa'nın hedefi farklı endüstriyel proses sıvıları için **uygulamaya göre yapılandırılıp ayrıca değerlendirilebilen** bir dozajlama sistemi olmaktır. Bu karar tek cihazın her sıvıya uyumlu olduğu, sıvı değişiminin aynı ıslak hat üzerinde yapılacağı veya tehlikeli sıvılara uygunluk kazanıldığı anlamına gelmez. **Evrensel kimyasal uyumluluk, fiziksel PASS ve piyasaya sürüm iddiası yoktur.**
+
+**G01-FLD-01 — Uygulama/sıvı profil kaydı (ürün dosyası, yeni firmware özelliği değil):** Her hedef uygulama için ayrı bir kayıt açılmadan test kapsamı veya uygunluk kararı verilmez. Kayıt en az aşağıdaki alanları içerir:
+
+- **Sıvı kimliği ve tehlikesi:** sıvı/karışım adı, konsantrasyon, varsa güncel güvenlik bilgi formu (SDS/GBF), yanıcılık/aşındırıcılık/toksisite ve özel sektör uygulamaları; bilinmeyenler **UNDEFINED**.
+- **Çalışma zarfı:** sıvı sıcaklığı, viskozitesi, yoğunluğu, partikül/tortu olasılığı, giriş/çıkış basıncı, emiş yüksekliği ve olası sifon/geri akış; belirsiz parametrelere keyfî sınır atanmaz.
+- **Dozaj gereksinimi:** komut başına hacim aralığı, sürekli/tek doz modu, debi aralığı, izinli doz hatası ve belirsizlik, tekrarlanabilirlik, çalışma çevrimi ve beklenen hortum ömrü.
+- **Islak hat ve mekanik uyum:** hortum, bağlantı, conta ve varsa valflerin gerçek konsantrasyon/sıcaklık/basınç/temas süresinde malzeme uygunluğu; üretici verisi ve gerektiğinde uygulamaya özgü doğrulama. Malzeme/hat seçimi **REVIEW** durumundadır.
+- **Makine ve hata sınırları:** izin verilmeyen akış/doz, kaçak/taşma, tıkanma, kuru çalışma, ters akış, gerekecek bağımsız koruma ve durma sonrası kabul edilebilir hacim; G02 risk analizi olmadan koruma yeterli sayılmaz.
+- **Aynı hattı tekrar kullanma koşulu (uygulanırsa):** sıvı değişimi, temizleme/doğrulama, çapraz bulaşma ve kalıntı kabul şartları. Ayrı hat kullanılıyorsa gerekçesi kaydedilir.
+- **İzlenebilirlik:** uygulama/profil kodu, cihaz-hortum varyantı, firmware blob/binary SHA, kalibrasyon tarihi ve koşulları, ham ölçüm verileri ve yetkili onay.
+
+**Güvenli kabul prensibi:** Sıvı profili olmadan cihazın desteklediği sıvı listesi oluşturulmaz. Bir profil için alınan PASS başka sıvıya, farklı hortuma veya yeni çalışma zarfına taşınamaz. G06 dozaj kalibrasyonu ve AC-PRO-01 STOP sonrası ek doz/geri akış ölçümleri her onaylı uygulama zarfını kapsamalıdır. İlgili tehlike gerektirirse proses düzeyinde bağımsız korumalar tasarlanıp ayrıca kabul edilir. Henüz **hiçbir sıvı profili onaylanmamıştır**.
+
+**KAYIT STATÜSÜ:** Çoklu sıvı uygulama hedefi **REQUIREMENT_APPROVED**; tekil sıvı/hortum/proses profilleri **UNDEFINED**, tasarım/kimyasal uyum **REVIEW**, G01–G10 genel kapıları **NOT_RUN**, **PHYSICAL_NOT_RUN**, **RELEASE_BLOCKED**.
+
 ## 1. Kaynakta kanıtlanan davranış ile açık riskin ayrımı
 
 - v1.06 `setup()` motor STEP'i LOW, RNG'yi idle yapar, D5 Remote için `INPUT_PULLUP` kullanır ve açılışta LOW kontağın önce kararlı HIGH görülmeden otomatik start vermemesini amaçlar.
@@ -61,6 +79,9 @@ Bu kullanımın kabul planına etkileri:
 | AC-PRO-01 | Endüstriyel proses sıvısında STOP sonrası fazla doz | STOP ile son STEP zaman izi, çıkışta gravimetrik/hacimsel ek doz, Qmax, hortum-basınç-sıvı koşulları | `T_STOP <= T_STOP_MAX` ve `V_OVERRUN <= V_OVERRUN_MAX`; iki eşik G01/G02/G06 onayı bekler | REQUIREMENTS_REVIEW / fiziksel NOT_RUN |
 | AC-PRO-02 | Hortum aşınması, tıkanma, sızıntı, sifon/geri akış, motorda adım kaybı | Onaylı proses tehlike analizi, bağımsız akış/basınç algılama ihtiyacı ve doğrulanmış arıza izleri | G02/G05/G06 risk azaltımı ve önceden belirlenmiş proses/hata sınırları | NOT_RUN |
 | AC-PRO-03 | PLC Remote kuru kontak ve makinenin bağımsız güvenli durumu | Yetkili elektrik şeması, izolasyon ve 24V-5V/3.3V seviye uyumu, stop/restart doğrulama kanıtı | G02/G05 onaylı arayüz, yanlış START=0 ve güvenlik fonksiyonu bağımsızlık değerlendirmesi | NOT_RUN |
+| AC-FLD-01 | Her uygulama için sıvı tehlikesi ve ıslak hat uyumu | Sıvı profili, SDS/GBF (varsa), konsantrasyon ve sıcaklık, hortum/conta/bağlantı üretici verileri ve uyum kanıtı | G01/G02/G05 onaylı sıvı-ıslak hat eşlemesi; belirsiz/uyumsuz kombinasyon kullanılmaz | REQUIREMENTS_REVIEW / NOT_RUN |
+| AC-FLD-02 | Sıvıya ve proses zarfına göre dozaj metrolojisi | Ölçülmüş debi, komut hacmi-gerçek hacim, belirsizlik, tekrar edilebilirlik; sıcaklık/viskozite/basınç/hortum ömrü koşulları | G01/G06'da önceden onaylanacak sıvı bazlı hata ve doz sınırları | NOT_RUN |
+| AC-FLD-03 | Sıvı değişimi, kalıntı, kaçak, sifon/geri akış | Ayrı/ortak ıslak hat kararı, temizleme ve kalıntı kanıtı (gerekiyorsa), kaçak/geri akış arıza senaryoları | G02/G05/G06 gereksinimleri ve önceden kararlaştırılmış proses sınırları | NOT_RUN |
 
 `T_STOP_MAX`: ürün güvenlik hedefinden türetilecek izinli maksimum durma tepkisi; **henüz sayı atanmadı**.  
 `T_WDT`: varsa risk analizinden türetilecek watchdog süresi; **tanımlanmadı**.  
@@ -96,4 +117,4 @@ Fiziksel test sadece **yetkin ve yetkili kişiler** tarafından onaylı risk ana
 - Gerekli yeni yazılım testleri yalnız hedefli, pozitif/negatif/regresyon ve 8/16 MHz AVR; tarihsel sonuçlar yeni PASS gibi gösterilmez.
 - Her iş sonunda canlı `main` HEAD ve tüm korunan blob SHA'ları doğrulanır; `RELEASE_BLOCKED`/fiziksel `NOT_RUN` korunur.
 
-**Tek sonraki karar işi:** G01 kapsamında dozlanacak proses sıvısının kimyasal/tehlike sınıfı ve normal basınç/debi aralığı kullanıcı tarafından tanımlanmalı; G02 değerlendirmesinden sonra `T_STOP_MAX`, `V_OVERRUN_MAX`, EEPROM veri koruma sınırı ve watchdog gerekliliği onaylanabilir. Seçenek 1 restart politikası korunur. Bu karar olmadan firmware'e yeni özellik/yama eklenmez.
+**Tek sonraki somut G01 işi:** Hedef cihazın **tek doz başına istenen minimum–maksimum hacim aralığını (mL/doz)** kullanıcıyla tanımla; sıvı/hortum/tehlike henüz belli değilken dozaj doğruluğu veya STOP sonrası ek doz eşiği uydurma. Her sıvı için ayrı profil, G02 risk ve G06 fiziksel kalibrasyon kapıları açık kalır. Seçenek 1 restart politikası korunur. Bu karar olmadan firmware'e yeni özellik/yama eklenmez.
