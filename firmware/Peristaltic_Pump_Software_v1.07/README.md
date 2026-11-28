@@ -24,4 +24,4 @@
 - **Reset Seçenek 1**: elektrik geri geldiğinde önceki doz otomatik devam etmez; yeni geçerli START beklenir. Bu, fiziksel güvenlik PASS değildir.
 - **G01–G10 NOT_RUN**, **PHYSICAL_NOT_RUN**, **RELEASE_BLOCKED**. EEPROM **17/48 REVIEW + 31/48 SERVICE_HOLD**, eski **48/48 DO_NOT_PROMOTE**; gerçek EEPROM kesintisi, bütün ISR ve stack tepe hâlâ açık. Sıvı/hortum uyumu, gerçek motor/akış/STOP/PLC ve makine güvenliği fiziksel kabul olmadan PASS olamaz.
 
-**Sıradaki tek güvenli iş:** G06 ölçüm belirsizliği ve tekrarlanabilirlik kanıt alanlarını **yalnız belge düzeyinde** ayrıntılandırmak; sıvı/ölçüm limitleri uydurmadan ve hiçbir fiziksel test yapmadan. Aktif kayıt: [V107_TASKS.md](V107_TASKS.md).
+**G06 hazırlığı (DOCUMENT_ONLY):** [Sıvı bazlı kabul formuna](FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md) ölçüm yöntemi, ölçüm belirsizliği ve tekrarlanabilirlik kanıt alanları eklendi; gerçek test ve sayısal kabul limiti yoktur. **Sıradaki tek güvenli iş:** G05 elektriksel kabul ölçüm/şema önkoşullarının yalnız belge/kaynak düzeyinde değerlendirilmesi. Aktif kayıt: [V107_TASKS.md](V107_TASKS.md).
