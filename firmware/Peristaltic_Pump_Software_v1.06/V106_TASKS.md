@@ -1,3 +1,13 @@
+## 2026-11-28 RESTART-01 — kullanıcı kararı: resetten sonra yeni START bekle
+
+- **KARAR = Seçenek 1.** Elektrik geri gelmesi veya Arduino resetinde motor idle kalır. Kayıtlı önceki çalışmayı sürdürme yok; yeni ve geçerli yerel, USB V2 veya Remote START komutu mevcut migration/HW kapıları sağlanınca kabul edilebilir. Her reset sonrası ek cihaz üstü manuel onay zorunluluğu getirilmez.
+- **D5 boot LOW:** Önce kararlı HIGH, ardından yeni LOW kapanma olmadan Remote START yok. Güncel kaynakta `remote_armed` ve `remote_start` denetimleri statik olarak görüldü; gerçek reset/EEPROM/STEP donanım testi NOT_RUN. Kaynak/headers değişmedi.
+- G04 endüstriyel kapısı **NOT_RUN**, `PHYSICAL_NOT_RUN` ve `RELEASE_BLOCKED` devam eder. Seçimin G02 tehlike analizi ve PLC'nin yeniden START üretmesi açısından bağımsız kabulü bekler.
+- [STOP/EEPROM/RESET kabul planına](ACCEPTANCE_PLAN_STOP_EEPROM_RESET.md) karar ve `AC-RST-01` kriteri işlendi. Bu tur yeni native/AVR testi yok; tarihsel PASS korunur.
+- **Tek sonraki karar:** G01/G02 `T_STOP_MAX`, EEPROM veri koruma toleransı ve watchdog gereksinimi. Actions kesin yasak, yalnız main, no Work/Codex/force-push.
+
+---
+
 ## 2026-11-28 ACCEPTANCE-01 — main-only / no Actions / kabul planı
 
 - Kullanıcı kararı: **GitHub Actions kesinlikle kullanılmayacak**, yeni branch oluşturulmayacak; yetkili tek dal `main`. Geçmiş 50 Actions koşu izni yeni çalışma için geçerli değildir. Work/Codex/force-push yok; her commit `[skip ci]` ve uzak HEAD/blob kontrolü.

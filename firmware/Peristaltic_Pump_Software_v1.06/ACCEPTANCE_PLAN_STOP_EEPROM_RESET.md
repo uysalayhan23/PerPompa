@@ -8,6 +8,16 @@
 
 Bu dosya test planı ve kabul önkoşullarıdır. **Yeni test, fiziksel ölçüm, ürün kabulü, donanım bağlantısı veya firmware değişikliği yapılmış değildir.** Kabul edilebilir sayısal sınırlar önce G01 ürün gereksinimleri ve G02 tehlike analiziyle yetkin sorumlular tarafından onaylanmalıdır. Ölçüm yapılmadan herhangi bir başlığa PASS yazılmaz.
 
+## 0. Kullanıcının seçtiği reset sonrası çalışma politikası — Seçenek 1
+
+**KARAR (28 Kasım 2026):** Elektrik geri geldiğinde veya Arduino resetlendiğinde motor **STOP / idle** konumunda kalır. EEPROM'da kalmış ayar, önceki `in_action` veya USB/Remote çalışma niyeti tek başına yeniden başlatma yetkisi vermez. Yeni ve geçerli bir **yerel**, **USB V2** ya da **Remote** START olayı, mevcut EEPROM migration ve HW Setup güvenlik kilitleri sağlandığında çalışmayı başlatabilir. **Cihaz üzerinde her resetten sonra ek manuel onay şartı konulmadı**; bu, mevcut Remote/PLC işlevini korur.
+
+**Remote başlangıç koşulu:** D5 reset anında LOW ise önce kararlı HIGH (kontak bırakma), ardından yeniden kararlı LOW (yeni kapanma) görülmeden START yok. D5 HIGH ile açılmışsa daha sonra yeni LOW geçişi START adayıdır. Remote kararlılık/debounce ve Hold/Pulse kuralları korunur. Reset öncesi devam eden doz otomatik kaldığı yerden sürmez.
+
+**Mevcut kaynakla statik uyum incelemesi:** `setup()` içinde `MOTOR_STEP_PIN` LOW atanır; global `usb_start=0`, `in_action=0` başlangıcı vardır; `remote_armed=(remote_stable_state==HIGH)` atanır ve `handle_remote_input()` boot LOW sonrası önce HIGH gerektirir. `hwMotorAllowed()` migration ve HW Setup izinlerini denetler. Bu, **SOURCE_REVIEW uyumu**dur; reset türleri ve gerçek motor/driver çıkışları fiziksel ölçülmedi, yeniden native/AVR test koşulmadı.
+
+**Kabul kapısı:** Reset/enerji dönüşünden yeni yetkili START'a kadar motor STEP yükselen kenarı = **0**, RNG run yanlış-pozitif = **0**, istemsiz yeniden başlama = **0**. Geçerli yeni START için normal izin kapıları geçerli. Ölçüm planı `AC-RST-01` ve `AC-STP-03`; **G04=NOT_RUN**, **PHYSICAL_NOT_RUN**, **RELEASE_BLOCKED** değişmez. G02 risk analizi, yeni komutun otomatik PLC tarafından üretilebildiği koşulları ayrıca değerlendirmelidir.
+
 ## 1. Kaynakta kanıtlanan davranış ile açık riskin ayrımı
 
 - v1.06 `setup()` motor STEP'i LOW, RNG'yi idle yapar, D5 Remote için `INPUT_PULLUP` kullanır ve açılışta LOW kontağın önce kararlı HIGH görülmeden otomatik start vermemesini amaçlar.
@@ -29,7 +39,7 @@ Bu dosya test planı ve kabul önkoşullarıdır. **Yeni test, fiziksel ölçüm
 | AC-EEP-01 | Yeni kayıt, CRC/marker/tanık ve güç kaybı | Test öncesi/sonrası EEPROM ham dump, CRC, state ve zaman damgalı güç/EEPE izi | Geçerli eski committed verinin izinsiz silinmesi=0; yanlış `NEW_READY`=0 | Fiziksel NOT_RUN |
 | AC-EEP-02 | İlk kayıt kurtarma ve servis kilidi | 50 kesinti sınıfı, aday sürüm/CRC, kullanıcı yerel onayı ve motor inhibit logu | 17/48 yalnız REVIEW; 31/48 SERVICE_HOLD, otomatik motor izni=0; eski 48/48 aday DO_NOT_PROMOTE | REVIEW / fiziksel NOT_RUN |
 | AC-EEP-03 | EEPROM ömrü ve yeniden yazma koşulları | Konfigürasyon, byte başına yazım sayıları, sıcaklık/gerilim koşulları, üretici/veri sayfası ve kullanım döngüsü | G01'de onaylı ömür, sıcaklık, gerilim ve hata toleransına uyum | REQUIREMENTS_REVIEW |
-| AC-RST-01 | İlk enerji, brownout, manuel reset ve güç geri dönüşü | Besleme/RESET, STEP/DIR/RNG, D5, LCD-ready, EEPROM boot state zaman hizalı iz | Yetkisiz restart=0, başlangıç sonrası beklenmedik STEP=0; güvenli durum G02 ile tanımlanır | Fiziksel NOT_RUN |
+| AC-RST-01 | İlk enerji, brownout, manuel reset ve güç geri dönüşü | Besleme/RESET, STEP/DIR/RNG, D5, LCD-ready, EEPROM boot state zaman hizalı iz | Seçenek 1: **yeni geçerli yerel/USB/Remote START öncesi STEP=0, RNG yanlış-pozitif=0**; D5 boot LOW için HIGH→LOW taze geçiş; önceki çalışmayı otomatik sürdürme yok | REQUIREMENT_APPROVED; G04/PHYSICAL NOT_RUN |
 | AC-RST-02 | LCD init başarısızlığı ve sürücü enable/güç varyantı | LCD başlatma durumu, STEP/RNG/driver ENABLE, MCU/sürücü kimliği | LCD başarısızken hareket=0; güvenli çıkış seviyesi donanım şemasıyla teyit | REVIEW / fiziksel NOT_RUN |
 | AC-WDT-01 | Watchdog gerekip gerekmediği ve reset sonrası davranış | G02 risk gerekçesi, sorumlu onayı, varsa `T_WDT`, fault/reset izleri | Gereksinim tanımlanıp onaylanmadan WDT yaması ve PASS yok | REQUIREMENT_UNDEFINED |
 | AC-MEM-01 | Tüm ISR yollarında heap/stack taşmaması | İki F_CPU, UART RX+Timer1+EEPROM+LCD birleşik PC/SP izi, tamamlanmış SPH/SPL ve heap haritası | G02/G03 tarafından onaylanan `M_STACK_MIN` sağlanır; kanıtlı tüm yollar | REVIEW |
@@ -55,7 +65,7 @@ Fiziksel test sadece **yetkin ve yetkili kişiler** tarafından onaylı risk ana
 
 ## 4. Risk ve bağımlılık sırası
 
-1. **G01 + G02 = NOT_RUN; gereksinim taslağı REVIEW:** Ürünün kullanım amacı, sıvı tehlike sınıfı, maksimum proses etkisi, kabul edilebilir STOP tepki süresi, restart politikası, EEPROM veri kaybı toleransı, watchdog gereksinimi ve bağımsız güvenlik yolu için **yetkili karar**. Bu olmadan sayısal PASS tanımsızdır.
+1. **G01 + G02 = NOT_RUN; gereksinim taslağı REVIEW:** Ürünün kullanım amacı, sıvı tehlike sınıfı, maksimum proses etkisi, kabul edilebilir STOP tepki süresi, kullanıcı seçim 1 restart politikasının G02 risk değerlendirmesi, EEPROM veri kaybı toleransı, watchdog gereksinimi ve bağımsız güvenlik yolu için **yetkili karar**. Bu olmadan sayısal PASS tanımsızdır.
 2. **G03 = NOT_RUN; kısmi yazılım delili REVIEW:** Bu SHA için tarihsel host/AVR sonuçlarını koru; birleşik ISR/stack tüm-yol, STOP en-kötü zamanlama ve gerçek reset kapsamı eksik.
 3. **G04/G05 NOT_RUN:** Onaylı gereksinimler ve eksiksiz elektrik şeması sonrası ayrı fiziksel kabul; ZIP Rev3 taslak güç/role ve EDA bağlantıları üretime onaylı değil.
 4. **G06–G10 NOT_RUN:** Metroloji, dayanıklılık/EMC, üretim, düzenleyici kapsam ve bağımsız serbest bırakma; gerçek delil olmadan kapanmaz.
@@ -69,4 +79,4 @@ Fiziksel test sadece **yetkin ve yetkili kişiler** tarafından onaylı risk ana
 - Gerekli yeni yazılım testleri yalnız hedefli, pozitif/negatif/regresyon ve 8/16 MHz AVR; tarihsel sonuçlar yeni PASS gibi gösterilmez.
 - Her iş sonunda canlı `main` HEAD ve tüm korunan blob SHA'ları doğrulanır; `RELEASE_BLOCKED`/fiziksel `NOT_RUN` korunur.
 
-**Tek sonraki karar işi:** G01/G02 sorumluları `T_STOP_MAX`, yeniden başlama/güvenli durum ve EEPROM veri koruma sınırlarını ürün kullanım amacı/risk analiziyle onaylamalı. Bu karar olmadan firmware'e yeni özellik/yama eklenmez.
+**Tek sonraki karar işi:** Kullanıcının seçim 1 restart davranışı korunarak G01/G02 sorumluları `T_STOP_MAX`, EEPROM veri koruma sınırı ve watchdog gerekliliğini ürün kullanım amacı/risk analiziyle onaylamalı. Bu karar olmadan firmware'e yeni özellik/yama eklenmez.
