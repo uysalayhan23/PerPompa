@@ -30,3 +30,10 @@
 LCD'nin `begin()` çağrısı hata döndürürse açılış kodu motor çıkışlarını pasifleştirir; ana döngüde START/USB/Remote kontrolüne girilmeden motor pasif tutulur. Bu davranışın kaynak testi AVR derleme PASS değildir; motorun fiziksel olarak emniyetli duruma geçtiği **henüz ölçülmedi**. Fiziksel I²C veri yolu takılması, besleme ve gerçek EEPROM geçişi ayrıca inceleme gerektirir.
 
 `PHYSICAL_NOT_RUN`, `SRAM_STACK_NOT_RUN`, `EEPROM_P004_REVIEW`, `RELEASE_BLOCKED` korunur.
+
+
+## 2026-11-28 POL-01 kaynak bağı — tarihsel kanıt ek notu
+
+Aktif geliştirme hedefi kullanıcı onayıyla **v1.06 I²C LCD** olmuştur; v1.05 korunmuş referanstır. Yukarıdaki `7933e4fe...` ve `55b19a8...` tabloları, **yalnız ilgili önceki `.ino` blob'larının tarihsel AVR kanıtıdır**. Canlı `main` üzerinde güncel `.ino` Git blob'u `957f963c1d4f59a04f18a896e9f6c92890061a49` olarak doğrulandı.
+
+Bu güncel RAM-only blob için [RAM_20261103_AVR_SOURCE_QA.md](RAM_20261103_AVR_SOURCE_QA.md) tarihsel 16/8 MHz AVR **2/2 PASS** (26.760/26.756 Flash, 1.362 statik SRAM), tam özgün `setup()/loop()` native **8/8 PASS** (her koşuda 106/106), negatif mutant **2/2 yakalandı** sonuçlarını belgeliyor. **Bu ek not yeni AVR/natif çalıştırması değildir.** Statik boş 686 bayt gerçek stack tepesi değildir; EEPROM/STOP/reset/I²C fiziksel kabul NOT_RUN, ISR tüm yollar REVIEW, G01–G10 NOT_RUN ve RELEASE_BLOCKED korunur.

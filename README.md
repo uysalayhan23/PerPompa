@@ -4,20 +4,23 @@ Arduino Pro Mini ile çalışan peristaltik pompa için yazılım, Türkçe kull
 
 ## Zorunlu revizyon kontrolü
 
-Geliştirmeye veya yeni bir sohbetten devam etmeye başlamadan önce [depo ajan yönergeleri](AGENTS.md), [v1.05 sabit revizyon manifestosu](firmware/Peristaltic_Pump_Software_v1.05/REVISION_MANIFEST.md), [aktif görev](firmware/Peristaltic_Pump_Software_v1.05/NEXT_TASK.md) ve [test matrisi](firmware/Peristaltic_Pump_Software_v1.05/TEST_MATRIX.md) okunmalıdır. Arşiv v1.04 değiştirilemez; AVR/donanım testleri kanıtsız PASS sayılamaz. v1.05 çalışma değişiklikleri manifestonun kapılarına bağlıdır.
+**28 Kasım 2026 kullanıcı onaylı POL-01:** Aktif **geliştirme hedefi v1.06 (I²C LCD)**, v1.05 **korunmuş referans**, v1.04 **değiştirilemez arşiv**. Bu değişim üretim onayı değildir; `PHYSICAL_NOT_RUN`, G01–G10 `NOT_RUN`, `RELEASE_BLOCKED` korunur.
+
+Her oturumda önce [AGENTS.md](AGENTS.md), [kilitli v1.05 güvenlik manifestosu ve POL-01 eki](firmware/Peristaltic_Pump_Software_v1.05/REVISION_MANIFEST.md), [v1.06 geliştirme/kanıt durumu](firmware/Peristaltic_Pump_Software_v1.06/README.md) ve [v1.06 görev kaydı](firmware/Peristaltic_Pump_Software_v1.06/V106_TASKS.md) okunur; v1.05 [NEXT_TASK](firmware/Peristaltic_Pump_Software_v1.05/NEXT_TASK.md) ve [TEST_MATRIX](firmware/Peristaltic_Pump_Software_v1.05/TEST_MATRIX.md) geçmiş kayıtları korunur. Canlı `main` HEAD ve iki .ino blob'u yeniden doğrulanmadan işlem yapılmaz.
 
 ## Sürüm politikası
 
-- **v1.04:** [`firmware/archive/Peristaltic_Pump_Software_v1.04`](firmware/archive/Peristaltic_Pump_Software_v1.04) içinde korunan referans sürüm.
-- **v1.05 (geliştirme):** [`firmware/Peristaltic_Pump_Software_v1.05`](firmware/Peristaltic_Pump_Software_v1.05) altında aktif çalışma kopyası. Başlangıç kodu v1.04 ile birebir aynıdır; henüz motor veya kullanıcı davranışında değişiklik yoktur. Geliştirme notları kendi README dosyasındadır.
+- **v1.04:** Arşiv; kaynak değiştirilemez.
+- **v1.05:** Güncel blob'u `b737292fdf33eec5aa62dac662d698f0dc705c01` olan korunmuş referans. İlk başlangıçta v1.04'ten kopyalanmıştı; **şimdiki v1.05 kaynağı v1.04 ile bit-bit aynı değildir**.
+- **v1.06:** [Aktif geliştirme kaynağı](firmware/Peristaltic_Pump_Software_v1.06/Peristaltic_Pump_Software_v1.06.ino), I²C PCF8574 LCD ve LCD init fail-closed; güncel blob `957f963c1d4f59a04f18a896e9f6c92890061a49`. Bu bir çalışma hedefi, fiziksel ya da ticari kabul değildir.
 
 ## Dosyalar
 
-| [Aktif yazılım v1.05](firmware/Peristaltic_Pump_Software_v1.05/Peristaltic_Pump_Software_v1.05.ino) | v1.04 ile aynı kod, yeni geliştirmelerin başlangıç noktası |
-| [v1.05 README](firmware/Peristaltic_Pump_Software_v1.05/README.md) | Geliştirme planı ve kabul kuralları |
-
 | Dosya | İçerik |
 |---|---|
+| [Aktif geliştirme yazılımı v1.06](firmware/Peristaltic_Pump_Software_v1.06/Peristaltic_Pump_Software_v1.06.ino) | I²C LCD ve kaynak SHA'ya bağlı tarihsel AVR/native kanıtları |
+| [Korunmuş referans v1.05](firmware/Peristaltic_Pump_Software_v1.05/Peristaltic_Pump_Software_v1.05.ino) | Önceki geliştirme ve güvenlik test geçmişi |
+| [v1.06 README](firmware/Peristaltic_Pump_Software_v1.06/README.md) | Geçerli geliştirme hedefi, tarihsel kanıt ve fiziksel HOLD |
 | [Arşivlenen v1.04](firmware/archive/Peristaltic_Pump_Software_v1.04/Peristaltic_Pump_Software_v1.04.ino) | Pompa kontrolü, Remote Pins start/stop, RNG çalışma sinyali ve iyileştirilmiş encoder/menü kullanımı |
 | [v1.04 arşiv notları](firmware/archive/Peristaltic_Pump_Software_v1.04/README.md) | Değişiklikler, test edilen davranışlar ve henüz doğrulanmayan noktalar |
 | [Türkçe kullanıcı kılavuzu](docs/Peristaltik_Pompa_Kullanici_Kilavuzu_v1.04.pdf) | Ürün, ilk start, menüler, çalışma modları, kalibrasyon, Remote Pins ve RNG kuru kontak anlatımı |
@@ -38,16 +41,14 @@ Geliştirmeye veya yeni bir sohbetten devam etmeye başlamadan önce [depo ajan 
 
 ## Yazılımı açma
 
-1. [Aktif v1.05 `.ino` dosyasını](firmware/Peristaltic_Pump_Software_v1.05/Peristaltic_Pump_Software_v1.05.ino) bulunduğu klasörle birlikte Arduino IDE'de açın.
-2. Arduino Pro Mini kartını ve kartınızın gerçek saat/gerilim seçeneğini belirleyin.
-3. `ClickEncoder` ve `TimerOne` kütüphanelerini kurun. `LiquidCrystal` ve `EEPROM` de kullanılır.
-4. Devre bağlantılarını teknik şemaya göre kontrol edip yazılımı karta yükleyin.
-
-PLC'nin 24 V çıkışını Remote Pins girişine doğrudan bağlamayın. A0 pinine çıplak röle bobini bağlamayın; iç röle için uygun sürücü ve koruma diyodu kullanın.
+1. Güncel [v1.06 `.ino`](firmware/Peristaltic_Pump_Software_v1.06/Peristaltic_Pump_Software_v1.06.ino) dosyasını kendi klasöründeki altı header ile açın; v1.05 ve v1.04 dosyalarını değiştirmeyin.
+2. Kartın gerçek Pro Mini 5 V/16 MHz veya 3,3 V/8 MHz varyantını ve bağlı A4988/DRV8825 sürücüyü ayrı doğrulayın; menü yazılımı fiziksel saat/mikro-adımı değiştirmez.
+3. v1.06 LCD için `Wire` ve `hd44780_I2Cexp`, ayrıca `ClickEncoder`, `TimerOne` ve `EEPROM` bağımlılıkları gerekir; SDA=A4, SCL=A5, eski D8–D13 paralel LCD değil.
+4. Tarihsel AVR derleme PASS kartı çalıştırma/ürün yükleme onayı değildir. Fiziksel güvenlik kapıları `NOT_RUN`, ürün `RELEASE_BLOCKED`.
 
 ## Sürüm durumu
 
-v1.05 henüz v1.04'ten kopyalanmış geliştirme sürümüdür; yeni sürüm için derleme veya fiziksel kabul yapılmadı. v1.04 için yerel C++ sözdizimi kontrolü ve simüle menü ile Pump start/stop denemeleri geçti. Bu çalışma sırasında Arduino derleyicisi ve fiziksel kart bulunmadığından gerçek kart derlemesi ve donanım testi henüz yapılmadı. Encoderın mekanik tık yapısına göre `ENCODER_STEPS_PER_NOTCH` değerinin doğrulanması gerekebilir.
+v1.06 kaynağında RAM-only iki kullanılmayan satır çıkarılmıştır. [RAM-only QA kaydı](firmware/Peristaltic_Pump_Software_v1.06/RAM_20261103_AVR_SOURCE_QA.md) mevcut `957f963c...` blob'u için tarihsel AVR 8/16 MHz 2/2 PASS, tam native 8/8 (her koşuda 106/106) PASS ve 2/2 negatif mutant kanıtı içerir. Bu testler bugün yeniden çalıştırılmadı; gerçek LCD, EEPROM kesintisi, STOP, motor, bütün ISR/stack ve G01–G10 kabulü hâlâ açık. USB V2 CRC16-CCITT-FALSE kullanır; RS485/Modbus RTU yoktur.
 
 ## Kaynak ve kütüphaneler
 
