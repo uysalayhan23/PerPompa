@@ -54,3 +54,29 @@ Bu güncel RAM-only blob için [RAM_20261103_AVR_SOURCE_QA.md](RAM_20261103_AVR_
 **Tekrarlanabilirlik:** Repo kökünden Node.js ile `node firmware/Peristaltic_Pump_Software_v1.07/tests/v107-avr-compile-gate.cjs` çalıştırılır. Önden `PERPOMPA_ARDUINO_CLI` (Arduino CLI 1.6.0 yolu), gerekirse `PERPOMPA_ARDUINO_CONFIG_DIR` (yalıtılmış Arduino veri dizini) ve zorunlu `PERPOMPA_CLICKENCODER_DIR` (yukarıdaki SHA'ları sağlayan kütüphane klasörü) ortam değişkenleri tanımlanır. Araç gerçek kodu değiştirmez; iki geçici derleme dizinini işlem sonunda kaldırır; araca/kütüphaneye ulaşılamazsa veya SHA/version tutmazsa **PASS üretmeden durur**. Eksik ClickEncoder yolu negatif önkoşul denemesinde beklendiği üzere `exit 2 / NOT_RUN` verdi; bu firmware mutantı değildir.
 
 **Açık kilitler:** 686 bayt statik alan yığın tepe ölçümü değildir; `ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN`, gerçek EEPROM power-cut ve `T_STOP` fiziksel kabul `NOT_RUN`, P0-04 `17/48 REVIEW +31/48 SERVICE_HOLD`, eski `48/48 DO_NOT_PROMOTE`, G01–G10 `NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED`. **Actions, branch, cihaz upload veya fiziksel test kullanılmadı.**
+
+## 2026-11-28 — v1.07 AVR ELF kesme envanteri ve stack kanıt değerlendirmesi (SOFT-05)
+
+**Yeni yerel kanıt; derleme PASS'inden ayrı kapsam:** SOFT-04'te aynı gün üretilmiş gerçek AVR 16/8 MHz ELF dosyaları üzerinde `avr-nm`, `avr-size`, `avr-objdump` çalıştırıldı. Üretim `.ino` Git blob'u `957f963c1d4f59a04f18a896e9f6c92890061a49`, v1.06 donmuş `.ino` ve altı header ile değişmeden eşleşti. ELF'ler derlenmiş artefaktlardır; Git kaynak blob'u değildir.
+
+| Hedef | Derlenmiş ELF SHA256 | Yeni kesme envanteri | Statik SRAM |
+|---|---|---|---|
+| 16 MHz | `243b35b05d5509b3a0b4d4c0ab3bfae5ca4d4f49d773e1a8049737655f96eecd` | `PASS` | `1362/2048` |
+| 8 MHz | `482d7f0cbfc99f87ac30dd360d80b7f3ffd139124919aa1d5c54baae763cbdca` | `PASS` | `1362/2048` |
+
+Her iki profilde ATmega328P'nin derlenmiş kesme tablosu aynı sınıflandırmayı veriyor:
+
+| Vektör | Derlenmiş işleyici | Kesişim açısından anlamı |
+|---|---|---|
+| `13` | `TIMER1_OVF_vect` (güçlü) | TimerOne üzerinden dolaylı `icall`; encoder callback/çağrı ağı statik sembolle tamamlanamaz. |
+| `16` | `TIMER0_OVF_vect` (güçlü) | Arduino zamanlayıcı (`millis` vb.) kesmesi. |
+| `18` | `USART_RX_vect` (güçlü) | Seri veri alım tamponu yolu. |
+| `19` | `USART_UDRE_vect` (güçlü) | Seri gönderim veri-yazma boş kesmesi. |
+| `24` | `TWI_vect` (güçlü) | `Wire` üzerinden I²C/TWI kesme durum makinesi; LCD işlemleriyle ilişkili. |
+| `22` | `EE_READY_vect` (zayıf varsayılan alias) | Ayrı EEPROM Ready ISR derlenmemiştir; **EEPROM yazma sırasında diğer ISR'ler devre dışıdır** sonucu çıkarılamaz. |
+
+**Tekrarlanabilir kontrol:** [tests/v107-avr-isr-inventory.cjs](tests/v107-avr-isr-inventory.cjs) yalnız **önceden derlenmiş iki AVR ELF** alır. Repo kökünden `node firmware/Peristaltic_Pump_Software_v1.07/tests/v107-avr-isr-inventory.cjs --self-test` komutu kaynak SHA kilidini ve sınıflandırıcıyı doğrular; ELF kontrolü için `PERPOMPA_AVR_NM`, `PERPOMPA_AVR_SIZE`, `PERPOMPA_AVR_OBJDUMP` ortam değişkenleri yalıtılmış AVR binutils yollarına işaret eder ve komutun sonuna **önce 16 MHz ELF, sonra 8 MHz ELF'nin tam yolları** eklenir. Dosya kimliği ve profil/Flash/SRAM/25 vektör tutarlılığı uyuşmazsa PASS verilmez. Yeni kontrol `ELF_ISR_INVENTORY=2/2 PASS` verdi; öz-denetim pozitif `1/1 PASS`, vektör sınıflandırıcısının üç kasıtlı bozulması `3/3` beklenen FAIL ile yakalandı. Yanlış profil ELF girişleri de beklenen `exit 2 / ELF_SHA256_MISMATCH` verdi. İlk denemede QA betiğinin Timer1 assembly bölümü ayıklama hatası yüzünden `FAIL` alındı; betik düzeltildikten sonra iki profilde yeniden PASS elde edildi. Bunlar **firmware mutantları, gerçek kart veya çalışma zamanı ISR izleri değildir**.
+
+**Stack teşhisi:** Arduino CLI derlemesi her iki kart profili için ilave `compiler.cpp.extra_flags=-fstack-usage` ve `compiler.c.extra_flags=-fstack-usage` ile ayrıca başarıyla tekrarlandı. Her tanı ELF'sinin SHA256 değeri aynı profildeki yukarıdaki ELF ile birebir aynı kaldı; ancak LTO'lu derleme sırasında ortaya çıkan gözlenen `.su` dosyalarının tamamı **0 bayttı**. Bu, derleyici raporundan güvenilir fonksiyon-başına stack hesabı çıkarılamadığı anlamına gelir. İki profil için **686 bayt yalnız statik boş SRAM**; canlı stack yüksekliği, kesme anındaki tepe, `malloc/free` kaynaklı heap davranışı veya yığın–heap marjı ölçülmedi. `avr-objdump` Timer1 ISR'de **dolaylı `icall`** gösterir; tek bir doğrudan çağrı grafiğiyle tüm yolların kapandığı iddia edilemez. `SPH/SPL` düşük/üst register'larının tek tek okunması da kendi başına tutarlı bir stack anlık görüntüsü ve kapsam kanıtı değildir.
+
+**Kabul kararı:** `ELF_ISR_INVENTORY=2/2 PASS` yalnız bu iki kaynağa kilitli ELF'nin *sembol/vektör envanteridir*. `ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN`, `REAL_STACK_PEAK=NOT_RUN`, UART/TWI/EEPROM gerçek zamanlama ve stack kesişimi `NOT_RUN`; 17/48 `REVIEW`, 31/48 `SERVICE_HOLD`, eski 48/48 `DO_NOT_PROMOTE`; `G01–G10 NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED` değişmez. SOFT-06 için bir sonraki güvenli yaklaşım, firmware baytlarını değiştirmeden gerçek AVR ELF üstünde komut düzeyinde SP/ISR gözlemlemenin uygulanabilirliğini test etmektir. Bu bile gerçek donanım ve tüm-yollar kabulü değildir. **Actions, branch, force-push, firmware yaması veya fiziksel test yapılmadı.**
