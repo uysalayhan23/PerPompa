@@ -229,6 +229,85 @@ int main(int argc, char** argv) {
     tick(12);
     check(!in_action && !remote_started && hostStepRises == 0,
           "contact bounce shorter than 30ms cannot START");
+  } else if (test == "remote_hold_stress") {
+    boot(true, true, false, true, true);
+    for (int cycle = 0; cycle < 96; ++cycle) {
+      // A new Hold start requires a stable closure, not a series of short bounces.
+      for (int bounce = 0; bounce < 4; ++bounce) {
+        hostPins[5] = LOW;
+        tick(3);
+        hostPins[5] = HIGH;
+        tick(3);
+      }
+      check(!in_action && !remote_started && hostPins[A0] == LOW,
+            "bouncing contact must not arm motor");
+      hostPins[5] = LOW;
+      tick(40); tick();
+      check(in_action && remote_started, "new stable Hold LOW starts");
+      const int before = hostStepRises;
+      tick();
+      check(hostStepRises == before + 1 && rng_running, "one expected Hold step");
+      hostPins[5] = HIGH;
+      tick(40); tick();
+      check(!in_action && !remote_started && !rng_running,
+            "debounced Hold release stops action");
+      const int afterStop = hostStepRises;
+      tick(); tick();
+      check(hostStepRises == afterStop && hostPins[7] == LOW && hostPins[A0] == LOW,
+            "no extra STEP/RNG after acknowledged Hold STOP");
+    }
+  } else if (test == "usb_sequence_stress") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    const std::string valid = usbPumpFrame();
+    uint32_t random = 0x9e3779b9u; // Fixed seed for exact replay.
+    auto next = [&random]() -> uint32_t {
+      random ^= random << 13;
+      random ^= random >> 17;
+      random ^= random << 5;
+      return random;
+    };
+    for (int cycle = 0; cycle < 256; ++cycle) {
+      Serial.inject("x");
+      tick();
+      check(!usb_start && !rng_running, "each USB stress cycle begins idle");
+      const int beforeStart = hostStepRises;
+      // The same valid CRC frame arrives in varying byte chunks, without timeout.
+      for (size_t pos = 0; pos < valid.size();) {
+        const size_t amount = 1 + (next() % 8);
+        const std::string part = valid.substr(pos, amount);
+        pos += part.size();
+        Serial.inject(part);
+        tick(1 + (next() % 5));
+      }
+      check(usb_start && rng_running && hostStepRises == beforeStart + 1,
+            "chunked valid CRC command starts exactly one pulse");
+      const int beforeStop = hostStepRises;
+      switch (cycle % 7) {
+        case 0: Serial.inject("x"); tick(); break;
+        case 1: Serial.inject("@2|p|1000|0|0000\n"); tick(); break;
+        case 2: Serial.inject(valid + "x"); tick(); break;
+        case 3: Serial.inject(valid + "z"); tick(); break;
+        case 4: Serial.inject(std::string(80, 'z')); tick(); break;
+        case 5:
+          Serial.inject("@2|p|1000"); tick();
+          hostMs += 42; tick();
+          break;
+        case 6:
+          Serial.inject("@2|p|1000|"); tick();
+          Serial.inject("x"); tick();
+          break;
+      }
+      check(hostStepRises == beforeStop && !usb_start && !rng_running,
+            "STOP/reject must prevent a second USB STEP");
+      check(hostPins[7] == LOW && hostPins[A0] == LOW,
+            "USB stress STOP outputs idle");
+      // A later empty loop cannot re-arm the old command.
+      tick(); tick();
+      check(hostStepRises == beforeStop && !usb_start,
+            "no USB restart without a fresh valid frame");
+    }
   } else if (test == "dose_finish") {
     boot(true, true);
     menu_number_1 = 0;

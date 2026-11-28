@@ -2,7 +2,7 @@
 
 **Açılış:** 28 Kasım 2026 · **Sürüm kararı:** POL-02 · **Çalışma dalı:** yalnız `main`  
 **Kaynak başlangıç blob'u:** `957f963c1d4f59a04f18a896e9f6c92890061a49` — v1.06 ile bit-bit aynı, yalnız v1.07 sketch dosya yolu kullanıldı.  
-**Güncel durum:** `SOURCE_UNCHANGED / NEW_HOST_NATIVE_200_200_PASS / NEW_MUTANTS_12_12_CAUGHT / NEW_AVR_NOT_RUN / PHYSICAL_NOT_RUN / RELEASE_BLOCKED`. Açılıştaki `NO_NEW_TEST` ifadesi yalnız POL-02 anındaki tarihsel durumu gösterir.
+**Güncel durum:** `SOURCE_UNCHANGED / NEW_HOST_NATIVE_208_208_PASS / NEW_MUTANTS_16_16_CAUGHT / NEW_AVR_NOT_RUN / PHYSICAL_NOT_RUN / RELEASE_BLOCKED`. Açılıştaki `NO_NEW_TEST` ifadesi yalnız POL-02 anındaki tarihsel durumu gösterir.
 
 ## SOFT-01 — Fiziksel kabule geçiş bekletildi; yeni v1.07 gerçek-kaynak host güvenlik kapısı (2026-11-28)
 
@@ -19,6 +19,13 @@
 - **Yalnız yeni yazılım simülasyonu:** v1.07 üretim `saveSettingsAtomic()`/migration/dual-slot/HW Setup ve `setup()/loop()` gerçek gövdelerinde, mevcut committed kalibrasyon `5000` iken `6000` yazma işleminin **31 ayrı `EEPROM.update` adımı öncesinde** kesinti enjekte edildi; tam yazma sınırı da dahil **32/32 durum ×4 host yapılandırması = 128/128 HOST_CPP PASS**. Her durumdan sonra EEPROM mock baytları korunarak yazılım açılışı yeniden yürütüldü; kalibrasyon eski veya **tam committed** yeni değerden biri, STEP/RNG idle ve otomatik tekrar START yok. Bu tarama 17/48 recovery kararının veya fiziksel EEPROM'un test tekrarı değildir.
 - **Toplam yeni kapsam:** **72 normal kaynak senaryosu +128 anlık-yazım kesinti noktası =200/200 host PASS**, üç farklı güvenlik kapısı mutantı ×4 = **12/12 beklenen FAIL**. İlk SOFT-02 çalıştırması yalnız test CLI argümanı hatası yüzünden `FAIL` oldu; test çalıştırıcısı düzeltildi, tam kapı yeniden koşuldu ve **200/200 PASS** elde edildi. Hata gizlenmedi, firmware'e yama yapılmadı.
 - **Kesin sınır:** Bu sahte EEPROM `update()` fonksiyonu baytı **anında yazar**; EEPE programlama süresini, güç/brownout etkisini, yırtık baytı, ISR kesişmesini veya gerçek stack tepesini temsil etmez. Dolayısıyla **EEPROM 17/48 REVIEW, 31/48 SERVICE_HOLD ve 48/48 DO_NOT_PROMOTE değişmedi**. `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED` ve G01–G10 `NOT_RUN` aynen.
+
+## SOFT-03 — USB/Remote/STOP olay dizisi kaynak stres QA (2026-11-28)
+
+- **Yeni kaynak senaryoları:** Aynı SHA-kilitli üretim `.ino` üzerinde, `0x9e3779b9` sabit başlangıçlı tekrarlanabilir üreticiyle **256 USB çerçeve parçalanması + STOP/reject/overflow/timeout dizisi** ve **96 Remote Hold bounce→START→debounced STOP→idle dizisi** her dört host yapılandırmasında çalıştırıldı. Toplam **1.024 USB dizisi ve 384 Remote Hold dizisi**; bu sayılar bağımsız fiziksel deneme veya AVR çalışması değildir. STOP/reject ardından **taze geçerli START olmadan ek STEP/RNG yok** invariantı takip edildi.
+- **Yeni negatif kontrol:** `remote_stop()` içindeki eylemden çıkışın kasıtlı engellendiği dördüncü kaynak mutantı, dört host yapılandırmasında **4/4 beklenen FAIL** verdi. Önceki üç mutant da tekrar yakalandı; toplam **16/16 mutant yakalandı**.
+- **Yeniden çalıştırılmış güncel kapı:** Dört `GCC + UBSan` host yapılandırmasının her birinde **20 deterministik özgün-kaynak senaryosu +32 EEPROM model kesinti noktası**, toplam **208/208 PASS**, mutasyonlar **16/16 yakalandı**. SOFT-01/02'nin 200/200 kaydı önceki kapsamdır; yeni 208/208 çalışması onun üzerine yeniden yapılan kapsama aittir.
+- **Risk/kapsam:** Bu sabit tohumlu stres taraması bütün olası olay dizilerinin matematiksel kanıtı değildir. UART gerçek zamanlama, 8/16 MHz gerçek AVR derlemesi, ISR tüm yolları, gerçek EEPROM ve fiziksel STOP hâlâ `REVIEW/NOT_RUN`; **üretim firmware'i, v1.06, otomasyonlar ve politika dosyaları değişmedi.**
 
 ## POL-02 — v1.06 bütünüyle donduruldu, v1.07 açıldı
 
@@ -41,8 +48,8 @@
 - **Ölçüm sonucu yok:** Sıvı/hortum ve yöntem seçilmedi; örneklem sayısı `n`, belirsizlik bileşenleri, `k`, doz hata/tekrarlanabilirlik sınırları `NOT_DEFINED`. `PHYSICAL_NOT_RUN`; `G01–G10 NOT_RUN`; `RELEASE_BLOCKED` aynen.
 - **Kaynak kilidi:** v1.07 `.ino` ve altı header değiştirilmedi; v1.06'nın 29 donmuş dosyası ve önceki tarihsel AVR/native PASS kayıtları korunur. Yeni firmware QA, Arduino/Actions/branch veya fiziksel deney yapılmadı.
 
-## Tek sonraki somut iş — SOFT-03 USB/Remote/STOP olay sırası stres QA
+## Tek sonraki somut iş — SOFT-04 gerçek AVR 8/16 MHz derleme önkoşulu
 
-v1.07'nin aynı `957f963...` üretim kaynağıyla, **yalnız host ortamında**, farklı USB V2 paket parçalanmaları, kuyruk taşmaları, STOP önceliği, D5 Hold/Pulse kontak geçişleri ve yerel START/STOP sıralamalarını **tekrarlanabilir sabit tohumlu stres senaryolarıyla** genişlet. Her kabul edilen STOP sonrasında yeni geçerli START olmadan STEP ve RNG aktivasyonu sıfır olmalı; karşı örnek bulunursa ilk önce özgün kaynakta kanıtlanmalı. Mutant ve pozitif regresyon kapısı korunmalı. **Kaynak kusuru kanıtı ve yeni gerçek AVR 8/16 MHz derleme kapısı olmadan firmware'e yama yapılmaz.** Fiziksel kabul, Actions ve branch açılmaz.
+GitHub Actions ve fiziksel kart kullanmadan, güncel v1.07 `.ino` + altı header için **Arduino CLI / AVR-GCC ve kilitli hd44780/ClickEncoder/TimerOne bağımlılıklarıyla** yerel 8 MHz ve 16 MHz derlemenin tekrarlanabilir komutunu/araç önkoşullarını kontrol et; erişilebilir gerçek araç zinciri bulunursa yalnız kapsamlı 2/2 derleme kanıtı üret. Mevcut çalışma ortamında `arduino-cli` ve `avr-g++` bulunmadığı için **yeni AVR_COMPILE=NOT_RUN**; tarihsel v1.06 2/2 AVR PASS'i yeni iş gibi gösterme. Kaynak kusuru kanıtlanmadan firmware yaması yok; fiziksel test veya Actions yok.
 
 **Çalışma kısıtları:** Yalnız `main`, `[skip ci]`, no Actions/branch/force-push/Work/Codex, donmuş v1.06 klasörüne yazma yok. Her teslimde canlı remote HEAD, v1.07/v1.06/v1.05 blob SHA ve v1.06 başlangıç ağaç eşitliği doğrulanır.

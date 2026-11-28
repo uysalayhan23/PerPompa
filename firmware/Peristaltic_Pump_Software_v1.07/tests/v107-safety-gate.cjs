@@ -27,7 +27,8 @@ const cases = [
   'lcd_fail_closed', 'local_stop',
   'usb_stop', 'usb_bad_crc', 'usb_trailing_data', 'usb_stop_same_batch',
   'usb_zero_rate', 'usb_overflow', 'usb_timeout',
-  'remote_boot_low', 'remote_pulse_stop', 'remote_debounce', 'dose_finish'
+  'remote_boot_low', 'remote_pulse_stop', 'remote_debounce',
+  'remote_hold_stress', 'usb_sequence_stress', 'dose_finish'
 ];
 const mutations = [
   {
@@ -47,6 +48,12 @@ const mutations = [
     before: 'void hwForceIdle(){digitalWrite(MOTOR_STEP_PIN,LOW);set_rng_running(false);usb_start=false;}',
     after: 'void hwForceIdle(){digitalWrite(MOTOR_STEP_PIN,LOW);set_rng_running(false);}',
     caughtBy: 'usb_stop'
+  },
+  {
+    name: 'REMOTE_STOP_SKIPS_ACTION_EXIT',
+    before: 'void remote_stop(){\n  if (in_action && menu_number_1 == 0){',
+    after: 'void remote_stop(){\n  if (false && menu_number_1 == 0){',
+    caughtBy: 'remote_hold_stress'
   }
 ];
 
