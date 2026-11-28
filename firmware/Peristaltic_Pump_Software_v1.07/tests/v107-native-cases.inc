@@ -179,6 +179,26 @@ int main(int argc, char** argv) {
     check(hostStepRises == 1 && !usb_start && !rng_running, "overflow must fail closed");
     tick();
     check(hostStepRises == 1 && hostPins[7] == LOW, "overflow discard adds no STEP");
+  } else if (test == "usb_irq_window_race") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    // A byte becomes available after the bounded loop's empty observation,
+    // before its old unconditional overflow check. The 32-byte budget is
+    // still untouched; this MUST NOT be treated as an overflow.
+    Serial.injectBetweenDrainAndOverflowCheck(usbPumpFrame());
+    tick();
+    check(hostStepRises == 0 && !usb_start && !rng_running,
+          "not-yet-read packet cannot start a pump");
+    check(Serial.available() == static_cast<int>(usbPumpFrame().size()),
+          "new UART bytes remain queued instead of being discarded");
+    tick();
+    check(hostStepRises == 1 && usb_start && rng_running,
+          "IRQ-window valid CRC packet survives to next bounded loop");
+    Serial.inject("x");
+    tick();
+    check(hostStepRises == 1 && !usb_start && !rng_running,
+          "IRQ-window recovery still honors an immediate STOP");
   } else if (test == "usb_timeout") {
     boot(true, true);
     menu_number_1 = 9;

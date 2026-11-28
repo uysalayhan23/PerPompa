@@ -222,6 +222,16 @@ int main(int argc,char **argv) {
   uint32_t previous_timer_millis=0;
   unsigned long rollover_observed_ms=0;
   unsigned long previous_timer_sample_ms=0;
+  /* Optional, read-only SOFT-14R diagnostics. Production firmware remains
+   * untouched; normal acceptance-gate execution emits no trace. */
+  const char *trace_addr_text=getenv("PERPOMPA_SOFT14R_PARSER_ADDR");
+  const char *drop_addr_text=getenv("PERPOMPA_SOFT14R_DROP_ADDR");
+  const int trace_enabled=trace_addr_text&&drop_addr_text&&usb_roll_mode;
+  const uint16_t trace_parser=trace_enabled?(uint16_t)read_num(trace_addr_text,1960):0;
+  const uint16_t trace_drop=trace_enabled?(uint16_t)read_num(drop_addr_text,2047):0;
+  unsigned long last_trace_ms=(unsigned long)-1;
+  unsigned trace_previous_n=256,trace_previous_held=256,trace_previous_active=256;
+  unsigned trace_previous_drop=256;
   avr_cycle_count_t start=0;unsigned long steps=0;
   for(;steps<110000000u&&avr->state==cpu_Running;steps++) {
     if(!start&&avr->data[lcd_addr]==1)start=avr->cycle;
@@ -251,6 +261,8 @@ int main(int argc,char **argv) {
       }
       while(next_event<event_count && ms>=(unsigned long)events[next_event].ms) {
         const Event *ev=&events[next_event++];
+        if(trace_enabled&&ev->kind==UART)
+          fprintf(stderr,"SOFT14R_TX ms=%lu char=0x%02x\n",ms,ev->value);
         if(ev->kind==UART)avr_raise_irq(uart,ev->value);
         else {
           const unsigned bit=ev->kind==ENC_A?4:ev->kind==ENC_B?3:
@@ -259,6 +271,37 @@ int main(int argc,char **argv) {
           if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&ext))return 2;
           avr_raise_irq(gpio[ev->kind],ev->value);
         }
+      }
+      if(trace_enabled&&ms!=last_trace_ms&&
+         ((ms%25==0&&ms>=975&&ms<=2350)||
+          (ms>=1754&&ms<=1774))) {
+        last_trace_ms=ms;
+        const uint8_t *parser=avr->data+trace_parser;
+        fprintf(stderr,"SOFT14R_STATE ms=%lu active=%u n=%u last=%lu held=%u drop=%u start=%u inChar=%c head=%u tail=%u action=%u uartA=0x%02x buf=%.30s\n",
+          ms,parser[50],parser[49],(unsigned long)dword(avr,(uint16_t)(trace_parser+51)),
+          parser[68],avr->data[trace_drop],avr->data[usb_addr],
+          avr->data[0x38c]?avr->data[0x38c]:'.',avr->data[0x543],avr->data[0x544],
+          avr->data[action_addr],
+          avr->data[0xc0],(const char *)parser);
+      }
+      if(trace_enabled&&ms>=1700&&ms<=1800&&
+         (trace_previous_n!=avr->data[trace_parser+49]||
+          trace_previous_active!=avr->data[trace_parser+50]||
+          trace_previous_held!=avr->data[trace_parser+68])) {
+        const uint8_t *parser=avr->data+trace_parser;
+        fprintf(stderr,"SOFT14R_PROGRESS ms=%lu n=%u active=%u held=%u drop=%u start=%u inChar=%c head=%u tail=%u buf=%.30s\n",
+          ms,parser[49],parser[50],parser[68],avr->data[trace_drop],
+          avr->data[usb_addr],avr->data[0x38c]?avr->data[0x38c]:'.',
+          avr->data[0x543],avr->data[0x544],(const char *)parser);
+        trace_previous_n=parser[49];trace_previous_active=parser[50];
+        trace_previous_held=parser[68];
+      }
+      if(trace_enabled&&ms>=1720&&ms<=1780&&
+         trace_previous_drop!=avr->data[trace_drop]) {
+        fprintf(stderr,"SOFT14R_DROP ms=%lu pc=0x%04x flag=%u parser_n=%u active=%u head=%u tail=%u\n",
+          ms,(unsigned)avr->pc,avr->data[trace_drop],avr->data[trace_parser+49],
+          avr->data[trace_parser+50],avr->data[0x543],avr->data[0x544]);
+        trace_previous_drop=avr->data[trace_drop];
       }
       if(!strcmp(mode,"dose_hold_inhibit")&&ms>=850&&!inhibit_injected) {
         uint8_t contents[1024];

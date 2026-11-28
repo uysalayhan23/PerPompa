@@ -11,7 +11,7 @@ const target = path.resolve(__dirname, '..');
 const sketchFile = path.join(target, 'Peristaltic_Pump_Software_v1.07.ino');
 const bytes = fs.readFileSync(sketchFile);
 const sha = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-const sourceSha = '42ee8972a71a08c810d5e67ef7ab039053ba32a6';
+const sourceSha = '47eb6bfe5ac265771249f363426494f2e589dfa6';
 if (sha !== sourceSha) {
   console.error('SOURCE_CHANGED: v1.07 source SHA gate BLOCKED', sha);
   process.exit(2);
@@ -26,12 +26,18 @@ const cases = [
   'locked_idle', 'hw_locked', 'ready_idle', 'witness_damaged', 'partial_slot',
   'lcd_fail_closed', 'local_stop',
   'usb_stop', 'usb_bad_crc', 'usb_trailing_data', 'usb_stop_same_batch',
-  'usb_zero_rate', 'usb_overflow', 'usb_timeout',
+  'usb_zero_rate', 'usb_overflow', 'usb_irq_window_race', 'usb_timeout',
   'remote_boot_low', 'remote_pulse_stop', 'remote_debounce',
   'remote_hold_stress', 'usb_sequence_stress', 'remote_stale_click',
   'remote_dose_hold_latch', 'remote_dose_hw_inhibit', 'dose_finish'
 ];
 const mutations = [
+  {
+    name: 'UART_RX_WINDOW_RACE_REINTRODUCED',
+    before: 'if (!budget && Serial.available()) {',
+    after: 'if (Serial.available()) {',
+    caughtBy: 'usb_irq_window_race'
+  },
   {
     name: 'BYPASS_MIGRATION_AND_HW',
     before: 'return migrationBoot==p004_migration_candidate::kNewReady && hwSetup.permit(path,false);',

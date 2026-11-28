@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
-// SOFT-04: genuine AVR compile only. No upload, Actions, hardware, or firmware edits.
+// Current-source AVR compile gate (SOFT-04 baseline; SOFT-14R revision).
+// No upload, Actions, hardware, or firmware edits.
 // Requires a separately installed, pinned Arduino CLI/core/libraries toolchain.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -10,7 +11,7 @@ const cp = require('node:child_process');
 
 const active = path.resolve(__dirname, '..');
 const frozen = path.resolve(active, '..', 'Peristaltic_Pump_Software_v1.06');
-const sourceSha = '42ee8972a71a08c810d5e67ef7ab039053ba32a6';
+const sourceSha = '47eb6bfe5ac265771249f363426494f2e589dfa6';
 const frozenSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
 const headers = {
   'hw-setup-profile.h': '4e4bcc7e13730917c436137edd3ce56d6c09d09e',
@@ -96,7 +97,7 @@ try {
   console.log(`AVR_COMPILE=2/2 PASS; SOURCE_SHA=${sourceSha}`);
   console.log('WARNINGS=REVIEW; ALL_ISR_STACK_PEAK=NOT_RUN; EEPROM_PHYSICAL=NOT_RUN; PHYSICAL_NOT_RUN; RELEASE_BLOCKED');
 } catch (error) {
-  console.error(`SOFT04_AVR_GATE=FAIL_OR_NOT_RUN ${error.message}`);
+  console.error(`V107_CURRENT_AVR_COMPILE_GATE=FAIL_OR_NOT_RUN ${error.message}`);
   process.exitCode = 2;
 } finally {
   if (temp) fs.rmSync(temp, { recursive: true, force: true });

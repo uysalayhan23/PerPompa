@@ -86,10 +86,31 @@ HostEeprom EEPROM;
 struct HostSerial {
   std::string buffer;
   size_t offset = 0;
+  std::string queuedOnAvailable;
+  int injectOnAvailableQuery = 0;
+  int availableQueries = 0;
   void begin(int) {}
-  int available() { return static_cast<int>(buffer.size() - offset); }
+  int available() {
+    ++availableQueries;
+    if (injectOnAvailableQuery && availableQueries == injectOnAvailableQuery) {
+      buffer = queuedOnAvailable;
+      offset = 0;
+      injectOnAvailableQuery = 0;
+      queuedOnAvailable.clear();
+    }
+    return static_cast<int>(buffer.size() - offset);
+  }
   int read() { return available() ? static_cast<unsigned char>(buffer[offset++]) : -1; }
-  void inject(const std::string& input) { buffer = input; offset = 0; }
+  void inject(const std::string& input) {
+    buffer = input; offset = 0;
+    injectOnAvailableQuery = 0; availableQueries = 0;
+    queuedOnAvailable.clear();
+  }
+  void injectBetweenDrainAndOverflowCheck(const std::string& input) {
+    inject("");
+    queuedOnAvailable = input;
+    injectOnAvailableQuery = 2;
+  }
 } Serial;
 
 char* dtostrf(double value, signed char width, unsigned char decimals, char* output) {

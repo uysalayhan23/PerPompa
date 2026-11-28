@@ -470,7 +470,7 @@ if (in_action){
       if (e.kind!=perpompa_usb::kNone) usbApplyEvent(e);
     }
     if (usbDropUntilEmpty && !Serial.available()) usbDropUntilEmpty=false;
-    if (Serial.available()) {
+    if (!budget && Serial.available()) {
       // Fail closed on excess queued data; discard across future loops.
       usbParser.reset(); usbDropUntilEmpty=true; hwForceIdle(); inChar=0;
     }
