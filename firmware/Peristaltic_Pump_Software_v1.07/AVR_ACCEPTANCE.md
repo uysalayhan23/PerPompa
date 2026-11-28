@@ -80,3 +80,30 @@ Her iki profilde ATmega328P'nin derlenmiş kesme tablosu aynı sınıflandırmay
 **Stack teşhisi:** Arduino CLI derlemesi her iki kart profili için ilave `compiler.cpp.extra_flags=-fstack-usage` ve `compiler.c.extra_flags=-fstack-usage` ile ayrıca başarıyla tekrarlandı. Her tanı ELF'sinin SHA256 değeri aynı profildeki yukarıdaki ELF ile birebir aynı kaldı; ancak LTO'lu derleme sırasında ortaya çıkan gözlenen `.su` dosyalarının tamamı **0 bayttı**. Bu, derleyici raporundan güvenilir fonksiyon-başına stack hesabı çıkarılamadığı anlamına gelir. İki profil için **686 bayt yalnız statik boş SRAM**; canlı stack yüksekliği, kesme anındaki tepe, `malloc/free` kaynaklı heap davranışı veya yığın–heap marjı ölçülmedi. `avr-objdump` Timer1 ISR'de **dolaylı `icall`** gösterir; tek bir doğrudan çağrı grafiğiyle tüm yolların kapandığı iddia edilemez. `SPH/SPL` düşük/üst register'larının tek tek okunması da kendi başına tutarlı bir stack anlık görüntüsü ve kapsam kanıtı değildir.
 
 **Kabul kararı:** `ELF_ISR_INVENTORY=2/2 PASS` yalnız bu iki kaynağa kilitli ELF'nin *sembol/vektör envanteridir*. `ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN`, `REAL_STACK_PEAK=NOT_RUN`, UART/TWI/EEPROM gerçek zamanlama ve stack kesişimi `NOT_RUN`; 17/48 `REVIEW`, 31/48 `SERVICE_HOLD`, eski 48/48 `DO_NOT_PROMOTE`; `G01–G10 NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED` değişmez. SOFT-06 için bir sonraki güvenli yaklaşım, firmware baytlarını değiştirmeden gerçek AVR ELF üstünde komut düzeyinde SP/ISR gözlemlemenin uygulanabilirliğini test etmektir. Bu bile gerçek donanım ve tüm-yollar kabulü değildir. **Actions, branch, force-push, firmware yaması veya fiziksel test yapılmadı.**
+
+## 2026-11-28 — v1.07 gerçek AVR komut görüntüsünde sınırlı stack/ISR simülasyonu (SOFT-06)
+
+**Yeni yerel simülasyon kanıtı, fiziksel/gerçek stack kabulü değil:** SOFT-04/05'in gerçek 16 MHz ELF SHA256 `243b35b05d5509b3a0b4d4c0ab3bfae5ca4d4f49d773e1a8049737655f96eecd` ve 8 MHz ELF SHA256 `482d7f0cbfc99f87ac30dd360d80b7f3ffd139124919aa1d5c54baae763cbdca` dosyaları tekrar doğrulandı. Üretim `.ino` Git blob'u `957f963c1d4f59a04f18a896e9f6c92890061a49` ve altı header v1.06 ile bit-bit aynı kaldı. İzole geçici ortamda upstream [simavr](https://github.com/buserror/simavr) commit `13d4ed32433ad7a37bb757b7e0f7dbb5373396c0` statik kütüphanesi derlendi; `avr-objcopy` ile ELF'nin **gerçek `.text + .data` AVR binary** görüntüsü çıkarılıp ATmega328P komut emülatöründe çalıştırıldı. Repo bağımlılıkları veya üretim firmware'i değiştirilmedi.
+
+| Sınırlı, yeni simülasyon | 16 MHz | 8 MHz |
+|---|---:|---:|
+| Adımlanan AVR komutu | `2.000.000` | `2.000.000` |
+| Timer1 ISR vektör giriş gözlemi | `346` | `783` |
+| Timer0 ISR vektör giriş gözlemi | `170` | `192` |
+| UART RX ISR (20 boş satır-sonu girişi) | `20/20` | `20/20` |
+| TWI/I²C ISR vektör giriş gözlemi | `64` | `64` |
+| UART UDRE/TX ISR | `0` — **NOT_RUN** | `0` — **NOT_RUN** |
+| En düşük gözlenen *tamamlanmış* simüle SP | `0x07FC` | `0x07FC` |
+| Aynı koşuda gözlenen minimum SP–simüle heap üstü farkı | `426 bayt` | `426 bayt` |
+| `SPH→SPL` tamamlanmış çift / arada reddedilen örnek | `12/12` / `11` | `12/12` / `11` |
+| Sonuç | `BOUNDED_SIM PASS` | `BOUNDED_SIM PASS` |
+
+**Yöntemde yakalanan kritik ölçüm tuzağı:** İlk ham SP denemesi `0x071C` minimumunu gösterdi; disassembly'de `SPH`, ardından `SREG`, daha sonra `SPL` yazıldığı anlaşıldı. `SPH` güncellendiğinde hâlâ eski `SPL` mevcut olduğundan o geçici birleşik değer tam stack adresi değildir. Yeni [v107-avr-stack-probe.c](tests/v107-avr-stack-probe.c) **SPH yazımı sonrası SPL tamamlanana dek örnek almaz** ve açık çifti hata sayar. Gözlenen en düşük tutarlı `0x07FC`, yalnız test edilen çalışma yolundaki *minimum örnek* olup **tüm mümkün durumların stack tepe değeri değildir**. Simüle heap `__brkval` en fazla `0x066B` görüldü; o koşuda stack–heap çakışması gözlenmemesi, SRAM'in fiziksel/ürün için yeterli olduğunun ispatı değildir.
+
+**Otomatik yerel QA tekrar yöntemi:** [v107-avr-stack-gate.cjs](tests/v107-avr-stack-gate.cjs) önce v1.06/v1.07 kaynak ve header Git blob SHA'larını, ardından iki ELF SHA256'sını doğrular. `PERPOMPA_SIMAVR_DIR` yukarıdaki commit'te duran ayrı simavr kaynak klasörüne; `PERPOMPA_AVR_OBJCOPY` ve `PERPOMPA_AVR_NM` mevcut AVR binutils yürütülebilir dosyalarına yönlendirilir. Repo kökünden şu komut yalnız **önceden yerel derlenmiş** gerçek AVR ELF'ler için çalıştırılır:
+
+`node firmware/Peristaltic_Pump_Software_v1.07/tests/v107-avr-stack-gate.cjs /tam/yol/16MHz.elf /tam/yol/8MHz.elf`
+
+Araç, ayrı simavr checkout'unda gerekiyorsa `make libsimavr` çalıştırır; kendi geçici dizininde C probunu host `gcc` ile derler, gerçek AVR görüntülerini simüle eder ve temp dosyalarını kaldırır. **GitHub Actions, kart upload veya fiziksel donanım çağrısı yapmaz.** SP tutarlılığı için `SP_SAMPLER_CLASSIFIER=PASS`, yarım SPH/SPL çifti ve ikinci SPH negatifleri **2/2 yakalandı**; kasıtlı ters ELF profil sırası `exit 2 / ELF_PROFILE_OR_SHA_MISMATCH` ile durduruldu. Her iki profil için bağımsız `BOUNDED_AVR_SIM=2/2 PASS` alındı. Ayrı gerçek-kaynak host regresyonu bu iş sırasında yeniden çalıştırıldı: **208/208 HOST_CPP PASS** ve **16/16 mutant yakalandı**. Bu son tekrar **AVR_COMPILE PASS'i değildir**; SOFT-04 gerçek AVR derleme kanıtı ayrıca korunur.
+
+**Açık kapsam:** 20 UART RX olayı tetiklendi ancak TX/UDRE gerçek kaynak-akışı tetiklenmedi; gerçek I²C cihaz davranışı ve LCD normal başarı yolu, tüm olası kesme sıraları, EEPROM gerçek programlama süresi/power-cut, fiziksel STOP ve motor akışı sınanmadı. `ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN`, `REAL_STACK_PEAK=NOT_RUN`, `EEPROM 17/48 REVIEW + 31/48 SERVICE_HOLD`, eski `48/48 DO_NOT_PROMOTE`, `G01–G10 NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED` aynen. SOFT-07 yalnız bu açık simülasyon kesişimini dar QA düzeyinde araştırır; firmware mimarisi veya dozaj hesabı değişmez.
