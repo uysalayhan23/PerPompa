@@ -50,6 +50,8 @@ Bu şablon **test planı/kanıt kayıt alanıdır**; çalışma talimatı, güve
 
 **Kullanıcı kararı (`G01-CALC-LOCK`):** v1.06'da zaten bulunan dozaj hesaplama, ayar aralıkları, mevcut kalibrasyon, STEP/motor ve UI/USB/Remote davranışı **yeniden tasarlanmaz**. Bu form yalnız **hesaplanan/istenen hacim ile fiziksel verilen hacmi** uygulama şartlarında karşılaştırmak içindir. Sıvıya göre ayrı firmware hesaplama modu veya yeni parametre ekleme yetkisi vermez.
 
+**Mevcut kaynak/arayüz izlenebilirliği:** [V106_FLUID_ACCEPTANCE_SOURCE_MAP.md](V106_FLUID_ACCEPTANCE_SOURCE_MAP.md), firmware ve USB/Remote girdilerinin bu formdaki ölçüm alanlarına **salt okunur kaynak eşlemesidir**; yeni test veya hesap değişikliği değildir.
+
 | Önceden yetkili onay gerektiren sınır | Kaynak / değer / statü |
 |---|---|
 | Mevcut firmware ayarlarının referans dosyası/alanı | Kaynak eşleme BEKLENİYOR; mevcut sınırlar değiştirilmez |

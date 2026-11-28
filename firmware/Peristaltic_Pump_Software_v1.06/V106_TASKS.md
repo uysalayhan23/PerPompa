@@ -1,9 +1,18 @@
+## 2026-11-28 G01-SRCMAP-01 — dozaj/kalibrasyon alanları fiziksel kanıta eşlendi
+
+- **Teslim (`SOURCE_REVIEW_ONLY`):** [V106_FLUID_ACCEPTANCE_SOURCE_MAP.md](V106_FLUID_ACCEPTANCE_SOURCE_MAP.md), SHA `957f963...` kaynak bağlı `menu[1]` Volume, `menu[2]` V.Unit, `menu[3]` Speed, `menu[4]` S.Unit, `menu[5]` Direction, `menu[6]` Mode, `menu[7]` Cal., Save/USB/Remote/HW Setup ve STEP/RNG davranışlarını [FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md](FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md) kanıt alanlarına bağlar.
+- **Değişmeyen kaynak:** v1.06 .ino ve altı header, v1.05/v1.04 referans/arşiv, dozaj hesapları, ayar limitleri ve kalibrasyon korunmuştur. İlgili USB V2 parser sözleşmesi `p0-02-usb-parser.h`/`v2-parser.h` kaynak okumasıyla ayrıldı; sürüm/test değişmedi.
+- **Kanıt ayrımı:** Bu işlem hesap doğruluğu tekrar testi, yeni AVR/native PASS veya fiziksel hacim/STOP/EEPROM sonucu değildir. `G01–G10 NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED`, EEPROM 17/48 REVIEW + 31/48 SERVICE_HOLD korunur. Actions/branch yok.
+- **Tek sonraki somut iş:** G06 için **ölçüm belirsizliği ve tekrarlanabilirlik kanıt alanlarını** (ölçüm yöntemi, cihaz kalibrasyonu, yoğunluk, tekrarlar, ham veri bağlantısı) belge düzeyinde ayrıntılandır; sıvı ve kabul limitleri bilinmeden sayısal sınır/PHYSICAL PASS verme.
+
+---
+
 ## 2026-11-28 G01-FLD-TEMPLATE-01 — sıvı bazlı fiziksel kabul formu hazır
 
 - **TESLİM (DOCUMENT_ONLY):** [FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md](FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md) eklendi. Her sıvı/proses için ayrı uygulama kimliği, SDS/GBF ve ıslak hat malzeme uyumu, mevcut komut-gerçek doz farkı, belirsizlik, STOP sonrası ek hacim/geri akış, izlenebilirlik ve yetkili onay alanları vardır.
 - **Kapsam korunur:** v1.06 I²C LCD kaynak hesapları, aralıklar, kalibrasyon, STEP/USB/Remote/EEPROM davranışı değiştirilmedi. Bu belge firmware'e otomatik sıvı profili eklemez.
 - **Kanıt ayrımı:** Şablon hazır olması `G01/G06 PASS` değildir. Gerçek sıvı/hortum kimliği ve sayısal kabul limitleri henüz yoktur; **G01–G10 NOT_RUN**, **PHYSICAL_NOT_RUN**, **RELEASE_BLOCKED** sürer. 2026-11-03 AVR/native PASS tarihsel kalır; bu görevde yeni test/Actions/branch yok.
-- **Tek sonraki somut iş:** Güncel v1.06 kaynak/arayüzünde *mevcut* ayar ve kalibrasyon alanlarının şablonla **salt okunur izlenebilirlik eşlemesini** çıkar; algoritma, aralıklar ve kullanıcı tarafından kabul edilmiş hesaplamaları yeniden açma.
+- **İlerleme (2026-11-28):** [V106_FLUID_ACCEPTANCE_SOURCE_MAP.md](V106_FLUID_ACCEPTANCE_SOURCE_MAP.md) içinde salt okunur izlenebilirlik eşlemesi tamamlandı; algoritma, aralıklar ve kullanıcı tarafından kabul edilmiş hesaplamalar değişmedi. Test/PHYSICAL PASS yok.
 
 ---
 
