@@ -1,4 +1,4 @@
-/* SOFT-10/11/12: bounded real-AVR-image STOP/Dose/permit + encoder probe.
+/* SOFT-10/11/12/13: bounded real-AVR-image STOP/Dose/time + encoder probe.
  * Virtual I2C ACK, synthetic authorized EEPROM, GPIO/UART inputs ONLY.
  * No physical motor, EEPROM write-time, SREG-all-path or stop-latency proof.
  */
@@ -39,6 +39,10 @@ static unsigned long read_num(const char *s,unsigned long max) {
 static uint16_t word(const avr_t *a,uint16_t addr) {
   return (uint16_t)a->data[addr] | ((uint16_t)a->data[addr+1]<<8);
 }
+static uint32_t dword(const avr_t *a,uint16_t addr) {
+  return (uint32_t)a->data[addr] | ((uint32_t)a->data[addr+1]<<8) |
+         ((uint32_t)a->data[addr+2]<<16) | ((uint32_t)a->data[addr+3]<<24);
+}
 
 enum {ENC_A=0,ENC_B,ENC_BTN,REMOTE,UART};
 typedef struct {int ms;uint8_t kind,value;} Event;
@@ -75,7 +79,10 @@ static void serial_pump(int ms) {
 }
 
 int main(int argc,char **argv) {
-  if(argc!=12) {fputs("USAGE: probe image.bin fcpu seed.eep lcd menu action remote_started usb_start rng mode phase\n",stderr);return 2;}
+  if(argc!=12&&argc!=14) {
+    fputs("USAGE: probe image.bin fcpu seed.eep lcd menu action remote_started usb_start rng mode phase [timer0_millis_addr simulated_roll_ms]\n",stderr);
+    return 2;
+  }
   unsigned long fcpu=read_num(argv[2],16000000);
   if(fcpu!=8000000&&fcpu!=16000000)return 2;
   const uint16_t lcd_addr=(uint16_t)read_num(argv[4],2047);
@@ -85,6 +92,10 @@ int main(int argc,char **argv) {
   const uint16_t usb_addr=(uint16_t)read_num(argv[8],2047);
   const uint16_t rng_addr=(uint16_t)read_num(argv[9],2047);
   const char *mode=argv[10];const int phase=(int)read_num(argv[11],4);
+  const int rollover_mode=argc==14;
+  const uint16_t timer_millis_addr=rollover_mode?(uint16_t)read_num(argv[12],2044):0;
+  const unsigned long rollover_at_ms=rollover_mode?read_num(argv[13],2900):0;
+  if(rollover_mode&&rollover_at_ms<=101)return 2;
   const int dose_mode=!strncmp(mode,"dose_",5);
   if(strcmp(mode,"local")&&strcmp(mode,"remote")&&strcmp(mode,"remote_only")&&
      strcmp(mode,"remote_fresh")&&strcmp(mode,"usb")&&
@@ -164,11 +175,38 @@ int main(int argc,char **argv) {
   unsigned resumes=0;
   int had_action=0,was_action=0,started_steps=0;
   int inhibit_injected=0;
+  int rollover_injected=0;
+  uint32_t injected_timer_millis=0;
+  uint32_t previous_timer_millis=0;
+  unsigned long rollover_observed_ms=0;
+  unsigned long previous_timer_sample_ms=0;
   avr_cycle_count_t start=0;unsigned long steps=0;
   for(;steps<110000000u&&avr->state==cpu_Running;steps++) {
     if(!start&&avr->data[lcd_addr]==1)start=avr->cycle;
     if(start) {
       const unsigned long ms=(unsigned long)((avr->cycle-start)*1000u/fcpu);
+      if(rollover_mode&&ms>=100&&!rollover_injected) {
+        // QA-only: move real AVR Arduino Timer0's 32-bit millis counter near
+        // wrap while keeping the simulated GPIO schedule on independent cycles.
+        // This is NOT a long-uptime hardware endurance test.
+        injected_timer_millis=UINT32_MAX-(uint32_t)(rollover_at_ms-100u);
+        for(unsigned k=0;k<4;k++)
+          avr->data[timer_millis_addr+k]=(uint8_t)(injected_timer_millis>>(k*8));
+        previous_timer_millis=injected_timer_millis;
+        previous_timer_sample_ms=ms;
+        rollover_injected=1;
+      }
+      /* Sample once per simulated millisecond: AVR's 32-bit volatile
+       * timer0_millis is written bytewise by its ISR, so per-instruction
+       * host reads may observe a torn intermediate value. */
+      if(rollover_mode&&rollover_injected&&!rollover_observed_ms&&
+         ms!=previous_timer_sample_ms) {
+        const uint32_t sampled=dword(avr,timer_millis_addr);
+        if(previous_timer_millis>0xffff0000u&&sampled<10000u)
+          rollover_observed_ms=ms;
+        previous_timer_millis=sampled;
+        previous_timer_sample_ms=ms;
+      }
       while(next_event<event_count && ms>=(unsigned long)events[next_event].ms) {
         const Event *ev=&events[next_event++];
         if(ev->kind==UART)avr_raise_irq(uart,ev->value);
@@ -213,18 +251,23 @@ int main(int argc,char **argv) {
   }
   ee.ee=after;if(avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&ee))return 2;
   unsigned ee_diff=0;for(unsigned i=0;i<1024;i++)if(before[i]!=after[i])ee_diff++;
-  printf("SOFT10_RESULT mode=%s phase=%d events=%d/%d instructions=%lu lcd=%u menu=%u action=%u remote_started=%u usb_start=%u rng=%u rng_port=%u step_port=%u first_action_ms=%lu last_stop_ms=%lu step_rises_at_stop=%lu step_rises=%lu resumes=%u resume_ms=%lu step_rises_at_resume=%lu pre_stop_rises=%lu quiet_rises=%lu end_rises=%lu eeprom_changed=%u i2c_acks=%lu inhibit_injected=%u first_stop_remote_latched=%u first_stop_step_rises=%lu\n",
+  printf("SOFT10_RESULT mode=%s phase=%d events=%d/%d instructions=%lu lcd=%u menu=%u action=%u remote_started=%u usb_start=%u rng=%u rng_port=%u step_port=%u first_action_ms=%lu last_stop_ms=%lu step_rises_at_stop=%lu step_rises=%lu resumes=%u resume_ms=%lu step_rises_at_resume=%lu pre_stop_rises=%lu quiet_rises=%lu end_rises=%lu eeprom_changed=%u i2c_acks=%lu inhibit_injected=%u first_stop_remote_latched=%u first_stop_step_rises=%lu rollover_injected=%d millis_initial=%lu millis_final=%lu rollover_observed_ms=%lu\n",
     mode,phase,next_event,event_count,steps,avr->data[lcd_addr],word(avr,menu_addr),
     avr->data[action_addr],avr->data[remote_addr],avr->data[usb_addr],
     avr->data[rng_addr],(avr->data[0x28]&1)!=0,(avr->data[0x2b]&(1<<7))!=0,
     first_action_ms,last_action_stop_ms,step_rises_at_stop,step_rises,
     resumes,resume_ms,step_rises_at_resume,
     at_pre_stop,at_quiet,at_end,ee_diff,lcd.ack,inhibit_injected,
-    first_stop_remote_latched,first_stop_step_rises);
+    first_stop_remote_latched,first_stop_step_rises,rollover_injected,
+    (unsigned long)injected_timer_millis,
+    (unsigned long)(rollover_mode?dword(avr,timer_millis_addr):0),
+    rollover_observed_ms);
   if(!start||!had_action||!started_steps||(!dose_mode&&!at_pre_stop)||!at_quiet||!at_end||
       !lcd.ack||next_event!=event_count||
       ee_diff!=(!strcmp(mode,"dose_hold_inhibit")?1u:0u)||
       inhibit_injected!=(!strcmp(mode,"dose_hold_inhibit")?1:0)||
+      (rollover_mode&&(!rollover_injected||!rollover_observed_ms||
+        dword(avr,timer_millis_addr)>=injected_timer_millis))||
       avr->state!=cpu_Running)return 2;
   return 0;
 }
