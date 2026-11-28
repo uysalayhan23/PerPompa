@@ -2,7 +2,23 @@
 
 **Açılış:** 28 Kasım 2026 · **Sürüm kararı:** POL-02 · **Çalışma dalı:** yalnız `main`  
 **Kaynak başlangıç blob'u:** `957f963c1d4f59a04f18a896e9f6c92890061a49` — v1.06 ile bit-bit aynı, yalnız v1.07 sketch dosya yolu kullanıldı.  
-**Durum:** `SOURCE_UNCHANGED / NO_NEW_TEST / PHYSICAL_NOT_RUN / RELEASE_BLOCKED`.
+**Güncel durum:** `SOURCE_UNCHANGED / NEW_HOST_NATIVE_200_200_PASS / NEW_MUTANTS_12_12_CAUGHT / NEW_AVR_NOT_RUN / PHYSICAL_NOT_RUN / RELEASE_BLOCKED`. Açılıştaki `NO_NEW_TEST` ifadesi yalnız POL-02 anındaki tarihsel durumu gösterir.
+
+## SOFT-01 — Fiziksel kabule geçiş bekletildi; yeni v1.07 gerçek-kaynak host güvenlik kapısı (2026-11-28)
+
+- **Kullanıcı önceliği:** Fiziksel kabul hazırlıklarından önce yazılımda yapılabilecek güvenli ve kanıtlanabilir iyileştirmeler ele alınır. Bu öncelik G05 fiziksel elektrik hazırlığına geçişi erteler; mevcut G01–G10 kabul ve güvenlik kilitlerini değiştirmez.
+- **Yeni araç:** `tests/v107-safety-gate.cjs`, `v107-native-host.hpp`, `v107-native-cases.inc`. Her çalışmada gerçek v1.07 `.ino` Git blob'u `957f963c1d4f59a04f18a896e9f6c92890061a49` doğrulanır, aynı `.ino` içindeki özgün `setup()/loop()` ve altı üretim header'ı Arduino çevre birimlerinin host taklitleriyle derlenir. Kaynak SHA değişirse test reddeder. GitHub Actions kullanılmaz.
+- **Yeni çalıştırılmış kanıt:** Yerel **GCC C++17 + UBSan/float-cast-overflow**; host makinede `F_CPU=8/16 MHz` makroları × `-O0/-O2` = **4 host yapılandırması**; her birinde **18/18 temel kaynak senaryosu**, toplam **72/72 HOST_CPP PASS**. Senaryolar: EEPROM/HW motor izni, idle açılış, hasarlı migration tanığı ve yarım kayıt fail-closed, LCD fail-closed, yerel STOP, USB V2 CRC/STOP, aynı pakette STOP, komut arkası yabancı bayt, kuyruk taşması, parser timeout, sıfır hız, D5 boot-LOW, Hold/Pulse ve debounce, Dose tamamlanması. Bu sonuç **gerçek 8/16 MHz AVR derleme/timing sonucu değildir**.
+- **Negatif ayırt edicilik:** Motor EEPROM/HW kilidini, LCD fail-closed döngü kapısını ve USB STOP sonrası çalışma bayrağını kasıtlı bozan **3 ayrı üretim-kaynak mutantı ×4 host yapılandırması = 12/12 beklenen FAIL yakalandı**. Bunlar üretim kaynak dosyasına yazılmaz.
+- **Üretim değişikliği:** **YOK**. v1.07 `.ino` ve altı header hâlâ v1.06 ile aynı blob'lar; matematik, kalibrasyon, menü ve pinler değiştirilmedi.
+- **Sınır:** Arduino CLI/AVR-GCC yerelde mevcut değil; yeni `AVR_COMPILE=NOT_RUN`, gerçek Arduino/ISR/stack/timing/EEPROM-kesinti/elektrik/sıvı/motor testi `NOT_RUN/REVIEW`; host mock zamanının fiziksel STOP gecikmesi olmadığı açık. Önceki v1.06 AVR/native PASS'leri tarihsel olarak ayrı tutulur.
+- **Tekrar komutu (yalnız host):** `node firmware/Peristaltic_Pump_Software_v1.07/tests/v107-safety-gate.cjs` (repo kökünden); script geçici derlemeleri kendisi temizler. Başarısız tek bir pozitif test veya kaçan negatif mutant genel gate'i FAIL yapar.
+
+## SOFT-02 — Üretim EEPROM yazma aralığı ve yeniden açılış bütünleşimi host kesinti taraması (2026-11-28)
+
+- **Yalnız yeni yazılım simülasyonu:** v1.07 üretim `saveSettingsAtomic()`/migration/dual-slot/HW Setup ve `setup()/loop()` gerçek gövdelerinde, mevcut committed kalibrasyon `5000` iken `6000` yazma işleminin **31 ayrı `EEPROM.update` adımı öncesinde** kesinti enjekte edildi; tam yazma sınırı da dahil **32/32 durum ×4 host yapılandırması = 128/128 HOST_CPP PASS**. Her durumdan sonra EEPROM mock baytları korunarak yazılım açılışı yeniden yürütüldü; kalibrasyon eski veya **tam committed** yeni değerden biri, STEP/RNG idle ve otomatik tekrar START yok. Bu tarama 17/48 recovery kararının veya fiziksel EEPROM'un test tekrarı değildir.
+- **Toplam yeni kapsam:** **72 normal kaynak senaryosu +128 anlık-yazım kesinti noktası =200/200 host PASS**, üç farklı güvenlik kapısı mutantı ×4 = **12/12 beklenen FAIL**. İlk SOFT-02 çalıştırması yalnız test CLI argümanı hatası yüzünden `FAIL` oldu; test çalıştırıcısı düzeltildi, tam kapı yeniden koşuldu ve **200/200 PASS** elde edildi. Hata gizlenmedi, firmware'e yama yapılmadı.
+- **Kesin sınır:** Bu sahte EEPROM `update()` fonksiyonu baytı **anında yazar**; EEPE programlama süresini, güç/brownout etkisini, yırtık baytı, ISR kesişmesini veya gerçek stack tepesini temsil etmez. Dolayısıyla **EEPROM 17/48 REVIEW, 31/48 SERVICE_HOLD ve 48/48 DO_NOT_PROMOTE değişmedi**. `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED` ve G01–G10 `NOT_RUN` aynen.
 
 ## POL-02 — v1.06 bütünüyle donduruldu, v1.07 açıldı
 
@@ -25,8 +41,8 @@
 - **Ölçüm sonucu yok:** Sıvı/hortum ve yöntem seçilmedi; örneklem sayısı `n`, belirsizlik bileşenleri, `k`, doz hata/tekrarlanabilirlik sınırları `NOT_DEFINED`. `PHYSICAL_NOT_RUN`; `G01–G10 NOT_RUN`; `RELEASE_BLOCKED` aynen.
 - **Kaynak kilidi:** v1.07 `.ino` ve altı header değiştirilmedi; v1.06'nın 29 donmuş dosyası ve önceki tarihsel AVR/native PASS kayıtları korunur. Yeni firmware QA, Arduino/Actions/branch veya fiziksel deney yapılmadı.
 
-## Tek sonraki somut iş — G05 elektriksel kabul önkoşulları
+## Tek sonraki somut iş — SOFT-03 USB/Remote/STOP olay sırası stres QA
 
-Mevcut v1.07 kaynak/şema notlarına dayanarak Pro Mini 5V/16 MHz ve 3,3V/8 MHz, A4988/DRV8825, mikro-adım 1/4, D5 Remote ve A0 RNG/haricî röle için **fiziksel elektrik ölçüm kanıt gereksinimlerini** karşılaştır ve eksik şema/bağlantı doğrulama alanlarını belge düzeyinde belirle. Yetkili ekip olmadan gerçek ekipman üzerinde bağlantı/test yok; firmware/hesap değişikliği ve PHYSICAL PASS yok.
+v1.07'nin aynı `957f963...` üretim kaynağıyla, **yalnız host ortamında**, farklı USB V2 paket parçalanmaları, kuyruk taşmaları, STOP önceliği, D5 Hold/Pulse kontak geçişleri ve yerel START/STOP sıralamalarını **tekrarlanabilir sabit tohumlu stres senaryolarıyla** genişlet. Her kabul edilen STOP sonrasında yeni geçerli START olmadan STEP ve RNG aktivasyonu sıfır olmalı; karşı örnek bulunursa ilk önce özgün kaynakta kanıtlanmalı. Mutant ve pozitif regresyon kapısı korunmalı. **Kaynak kusuru kanıtı ve yeni gerçek AVR 8/16 MHz derleme kapısı olmadan firmware'e yama yapılmaz.** Fiziksel kabul, Actions ve branch açılmaz.
 
 **Çalışma kısıtları:** Yalnız `main`, `[skip ci]`, no Actions/branch/force-push/Work/Codex, donmuş v1.06 klasörüne yazma yok. Her teslimde canlı remote HEAD, v1.07/v1.06/v1.05 blob SHA ve v1.06 başlangıç ağaç eşitliği doğrulanır.

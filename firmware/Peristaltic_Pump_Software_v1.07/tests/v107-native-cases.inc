@@ -1,0 +1,275 @@
+// Tests execute the ACTUAL source setup()/loop() with explicitly mocked peripherals.
+// One process per scenario avoids sharing simulated reset state between tests.
+static int checks = 0;
+void check(bool condition, const char* message) {
+  if (!condition) {
+    fprintf(stderr, "V107_NATIVE_FAIL %s\n", message);
+    exit(2);
+  }
+  ++checks;
+}
+
+void boot(bool migrated, bool hwReady, bool bootLow = false, bool lcdWorks = true,
+          bool remoteHold = false, bool witnessDamaged = false, bool partialSlot = false) {
+  EEPROM.reset();
+  memset(hostPins, 0, sizeof(hostPins));
+  hostPins[2] = HIGH;
+  hostPins[5] = bootLow ? LOW : HIGH;
+  hostMs = 200;
+  hostUs = 0;
+  hostStepRises = 0;
+  hostLcdBeginOk = lcdWorks;
+  Serial.inject("");
+  if (migrated) {
+    int values[perpompa_p004::kItems] = {};
+    values[1] = 10;
+    values[3] = 50;
+    values[6] = 1;
+    values[7] = 5000;
+    values[10] = remoteHold ? REMOTE_HOLD : REMOTE_PULSE;
+    check(migrationGate.save(values, true), "genuine new-record seed");
+  }
+  if (witnessDamaged) EEPROM.write(p004_migration_candidate::kWitnessA, 0x11);
+  if (partialSlot) EEPROM.write(perpompa_p004::kSlotA, 0x11);
+  if (hwReady) {
+    hwSetup.boot();
+    check(hwSetup.enter(true, true, true), "HW setup opened");
+    check(hwSetup.chooseBoard(F_CPU == 16000000UL ?
+      perpompa_hw::kProMini5V16MHz : perpompa_hw::kProMini3V3_8MHz), "board selected");
+    check(hwSetup.nextPage() && hwSetup.nextPage(), "HW confirmation page");
+    check(hwSetup.confirmAndSave(true, true, true, true), "genuine HW record seed");
+  }
+  setup();
+  check(hostStepRises == 0 && hostPins[7] == LOW, "no STEP on boot");
+  check(hostPins[A0] == LOW && !rng_running, "no RNG on boot");
+  check(!in_action && !usb_start, "no saved motion resumes");
+}
+
+void tick(unsigned long advanceMs = 2) { loop(); hostMs += advanceMs; }
+
+std::string usbPumpFrame() {
+  const std::string content = "@2|p|1000|0";
+  const uint16_t crc = p003v2::Parser::checksum(content.c_str(), content.size());
+  char hex[8];
+  snprintf(hex, sizeof(hex), "%04X", crc);
+  return content + "|" + hex + "\n";
+}
+
+int main(int argc, char** argv) {
+  if (argc < 2 || argc > 3) return 4;
+  std::string test = argv[1];
+  if (argc == 3 && test != "eeprom_cut") return 4;
+  if (test == "locked_idle") {
+    boot(false, false);
+    menu_number_1 = 0;
+    menu[6].value = 1;
+    delay_us = 625;
+    in_action = true;
+    tick();
+    check(hostStepRises == 0 && hostPins[7] == LOW, "unmigrated EEPROM denies START");
+    check(!rng_running && !in_action, "locked START returns idle");
+  } else if (test == "hw_locked") {
+    boot(true, false);
+    menu_number_1 = 0;
+    menu[6].value = 1;
+    delay_us = 625;
+    in_action = true;
+    tick();
+    check(hostStepRises == 0 && !rng_running, "unconfirmed HW denies STEP");
+  } else if (test == "ready_idle") {
+    boot(true, true);
+    check(migrationBoot == p004_migration_candidate::kNewReady, "migration ready");
+    check(hwSetup.permit(perpompa_hw::kLocalPump, false), "HW permit ready");
+    tick(); tick();
+    check(hostStepRises == 0 && !rng_running, "authorized record alone cannot START");
+  } else if (test == "witness_damaged") {
+    boot(true, true, false, true, false, true);
+    check(migrationBoot == p004_migration_candidate::kLocked, "damaged witness locks migration");
+    menu_number_1 = 0;
+    menu[6].value = 1;
+    delay_us = 625;
+    in_action = true;
+    tick();
+    check(hostStepRises == 0 && !rng_running, "damaged witness denies STEP");
+  } else if (test == "partial_slot") {
+    boot(false, true, false, true, false, false, true);
+    check(migrationBoot == p004_migration_candidate::kLocked, "partial virgin slot is locked");
+    menu_number_1 = 0;
+    menu[6].value = 1;
+    delay_us = 625;
+    in_action = true;
+    tick();
+    check(hostStepRises == 0 && !rng_running, "partial slot denies STEP");
+  } else if (test == "lcd_fail_closed") {
+    boot(true, true, false, false);
+    check(!lcd_init_ok, "LCD init failure observed");
+    menu_number_1 = 0;
+    menu[6].value = 1;
+    delay_us = 625;
+    in_action = true;
+    tick();
+    check(hostStepRises == 0 && hostPins[7] == LOW, "LCD failure denies movement");
+    check(!rng_running, "LCD failure denies RNG signal");
+  } else if (test == "local_stop") {
+    boot(true, true);
+    menu_number_1 = 0;
+    menu[6].value = 1;
+    delay_us = 625;
+    encoder->button = ClickEncoder::Clicked;
+    tick();
+    check(hostStepRises == 1 && in_action && rng_running, "local START makes one step");
+    encoder->button = ClickEncoder::Clicked;
+    tick();
+    check(hostStepRises == 1 && !in_action && !rng_running, "local STOP adds no step");
+    check(hostPins[7] == LOW && hostPins[A0] == LOW, "local STOP outputs idle");
+  } else if (test == "usb_stop") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    Serial.inject(usbPumpFrame());
+    tick();
+    check(hostStepRises == 1 && usb_start && rng_running, "valid CRC USB pump accepted");
+    Serial.inject("x");
+    tick();
+    check(hostStepRises == 1 && !usb_start && !rng_running, "USB STOP wins before next STEP");
+    check(hostPins[7] == LOW && hostPins[A0] == LOW, "USB STOP outputs idle");
+  } else if (test == "usb_bad_crc") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    Serial.inject("@2|p|1000|0|0000\n");
+    tick();
+    check(hostStepRises == 0 && !usb_start && !rng_running, "bad CRC denied");
+  } else if (test == "usb_trailing_data") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    Serial.inject(usbPumpFrame() + "z");
+    tick();
+    check(hostStepRises == 0 && !usb_start && !rng_running,
+          "valid frame followed by garbage must not START");
+  } else if (test == "usb_stop_same_batch") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    Serial.inject(usbPumpFrame() + "x");
+    tick();
+    check(hostStepRises == 0 && !usb_start && !rng_running,
+          "STOP in same batch wins over completed START frame");
+  } else if (test == "usb_zero_rate") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    const std::string content = "@2|p|0|0";
+    char hex[8];
+    snprintf(hex, sizeof(hex), "%04X", p003v2::Parser::checksum(content.c_str(), content.size()));
+    Serial.inject(content + "|" + hex + "\n");
+    tick();
+    check(hostStepRises == 0 && !usb_start && !rng_running,
+          "correct CRC does not authorize zero-rate START");
+  } else if (test == "usb_overflow") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    Serial.inject(usbPumpFrame());
+    tick();
+    check(hostStepRises == 1, "pump initially running");
+    Serial.inject(std::string(80, 'z'));
+    tick();
+    check(hostStepRises == 1 && !usb_start && !rng_running, "overflow must fail closed");
+    tick();
+    check(hostStepRises == 1 && hostPins[7] == LOW, "overflow discard adds no STEP");
+  } else if (test == "usb_timeout") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    Serial.inject("@2|p|1000");
+    tick();
+    hostMs += 42;
+    tick();
+    check(hostStepRises == 0 && !usb_start && !rng_running, "partial frame timeout denied");
+  } else if (test == "remote_boot_low") {
+    boot(true, true, true, true, true);
+    check(!remote_armed && !remote_started, "D5 LOW boot disarmed");
+    tick(40); tick();
+    check(hostStepRises == 0 && !in_action, "held LOW does not START");
+    hostPins[5] = HIGH;
+    tick(40); tick();
+    check(remote_armed && !in_action, "fresh HIGH only arms D5");
+    hostPins[5] = LOW;
+    tick(40); tick();
+    check(in_action && remote_started, "fresh LOW starts Hold mode");
+    tick();
+    check(hostStepRises == 1 && rng_running, "new D5 contact runs pump");
+    hostPins[5] = HIGH;
+    tick(40); tick();
+    check(!in_action && !rng_running, "Hold release stops pump");
+  } else if (test == "remote_pulse_stop") {
+    boot(true, true);
+    hostPins[5] = LOW;
+    tick(40); tick();
+    check(in_action && remote_started, "Pulse first contact starts");
+    tick();
+    check(hostStepRises == 1, "Pulse drives one step");
+    hostPins[5] = HIGH;
+    tick(40); tick();
+    hostPins[5] = LOW;
+    tick(40); tick();
+    check(!in_action && !rng_running, "Pulse second closure stops");
+    check(hostPins[7] == LOW, "Pulse STOP STEP idle");
+  } else if (test == "remote_debounce") {
+    boot(true, true);
+    hostPins[5] = LOW;
+    tick(12);
+    hostPins[5] = HIGH;
+    tick(12);
+    hostPins[5] = LOW;
+    tick(12);
+    hostPins[5] = HIGH;
+    tick(12);
+    check(!in_action && !remote_started && hostStepRises == 0,
+          "contact bounce shorter than 30ms cannot START");
+  } else if (test == "dose_finish") {
+    boot(true, true);
+    menu_number_1 = 0;
+    menu[6].value = 0;
+    steps = 2;
+    delay_us = 625;
+    in_action = true;
+    tick(); tick(); tick();
+    check(hostStepRises == 2 && !in_action, "dose stops at exactly two steps");
+    check(!rng_running && hostPins[7] == LOW, "dose completion idle");
+  } else if (test == "eeprom_cut") {
+    if (argc != 3) return 4;
+    const int cut = atoi(argv[2]);
+    if (cut < 0 || cut > 31) return 4;
+    boot(true, true);
+    check(migrationBoot == p004_migration_candidate::kNewReady, "pre-cut valid record");
+    menu[7].value = 6000;
+    EEPROM.updates = 0;
+    EEPROM.stopBeforeUpdate = cut;
+    bool simulatedCut = false;
+    bool saveSucceeded = false;
+    try { saveSucceeded = saveSettingsAtomic(); }
+    catch (const HostEeprom::SimulatedPowerCut&) { simulatedCut = true; }
+    EEPROM.stopBeforeUpdate = -1;
+    check(simulatedCut == (cut < 31), "31 exact software write cut boundaries");
+    check(saveSucceeded == (cut == 31), "save completes only after commit");
+    // Simulated restart: RAM run flags are reset; EEPROM bytes are preserved.
+    in_action = false;
+    usb_start = false;
+    remote_started = false;
+    rng_running = false;
+    step_counter = 0;
+    menu_number_1 = 0;
+    menu_number_2 = 1;
+    setup();
+    check(migrationBoot == p004_migration_candidate::kNewReady, "valid committed record survives cut");
+    check(menu[7].value == (cut == 31 ? 6000 : 5000), "old-or-complete cal only");
+    tick();
+    check(hostStepRises == 0 && !rng_running && !in_action,
+          "interrupted EEPROM save cannot auto-restart pump");
+  } else return 4;
+  printf("V107_HOST_CASE=%s CHECKS=%d F_CPU=%lu PASS; MOCK_ONLY\n",
+    test.c_str(), checks, (unsigned long)F_CPU);
+}

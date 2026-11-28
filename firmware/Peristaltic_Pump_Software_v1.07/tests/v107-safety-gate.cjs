@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+'use strict';
+// New v1.07 host-only full-sketch safety regression: no Actions, device, upload, or AVR claim.
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const cp = require('node:child_process');
+
+const target = path.resolve(__dirname, '..');
+const sketchFile = path.join(target, 'Peristaltic_Pump_Software_v1.07.ino');
+const bytes = fs.readFileSync(sketchFile);
+const sha = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+const sourceSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
+if (sha !== sourceSha) {
+  console.error('SOURCE_CHANGED: v1.07 source SHA gate BLOCKED', sha);
+  process.exit(2);
+}
+
+const raw = bytes.toString('utf8').replace(/\r\n/g, '\n');
+const testHeader = fs.readFileSync(path.join(__dirname, 'v107-native-host.hpp'), 'utf8');
+const testCases = fs.readFileSync(path.join(__dirname, 'v107-native-cases.inc'), 'utf8');
+const prototypes = [...raw.matchAll(/^(?:void|boolean|bool|int8_t|long|int)\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)\s*\{/gm)]
+  .map(hit => `${hit[0].slice(0, hit[0].indexOf('{')).trim()};`).join('\n');
+const cases = [
+  'locked_idle', 'hw_locked', 'ready_idle', 'witness_damaged', 'partial_slot',
+  'lcd_fail_closed', 'local_stop',
+  'usb_stop', 'usb_bad_crc', 'usb_trailing_data', 'usb_stop_same_batch',
+  'usb_zero_rate', 'usb_overflow', 'usb_timeout',
+  'remote_boot_low', 'remote_pulse_stop', 'remote_debounce', 'dose_finish'
+];
+const mutations = [
+  {
+    name: 'BYPASS_MIGRATION_AND_HW',
+    before: 'return migrationBoot==p004_migration_candidate::kNewReady && hwSetup.permit(path,false);',
+    after: 'return true;',
+    caughtBy: 'locked_idle'
+  },
+  {
+    name: 'SKIP_LCD_LOOP_GUARD',
+    before: 'void loop() {\n  if (!lcd_init_ok) { hwForceIdle(); return; }',
+    after: 'void loop() {\n  if (false) { hwForceIdle(); return; }',
+    caughtBy: 'lcd_fail_closed'
+  },
+  {
+    name: 'STOP_LEAVES_USB_RUNNING',
+    before: 'void hwForceIdle(){digitalWrite(MOTOR_STEP_PIN,LOW);set_rng_running(false);usb_start=false;}',
+    after: 'void hwForceIdle(){digitalWrite(MOTOR_STEP_PIN,LOW);set_rng_running(false);}',
+    caughtBy: 'usb_stop'
+  }
+];
+
+function sourceProgram(source) {
+  // Arduino core/library interfaces are mocked. Six ORIGINAL local headers are compiled.
+  const lines = source.replace(/^\s*#include\s*<[^>]+>[^\n]*$/gm, '');
+  return testHeader + '\n#include "p0-02-usb-parser.h"\n' + prototypes + '\n' + lines + '\n' + testCases;
+}
+function run(command, args) {
+  const result = cp.spawnSync(command, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 1048576 });
+  if (result.error) throw Error(`${command}: ${result.error.message}`);
+  return result;
+}
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perpompa-v107-safety-'));
+try {
+  let passed = 0;
+  let caught = 0;
+  for (const hz of [8000000, 16000000]) {
+    for (const optimization of ['O0', 'O2']) {
+    for (const [name, source, tests, mutant] of [
+      ['CURRENT', raw, cases, false],
+      ...mutations.map(mutation => {
+        const count = raw.split(mutation.before).length - 1;
+        if (count !== 1) throw Error(`MUTATION_ANCHOR_${mutation.name}=${count}`);
+        return [mutation.name, raw.replace(mutation.before, mutation.after), [mutation.caughtBy], true];
+      })
+    ]) {
+      const cpp = path.join(tmp, `${name}-${hz}-${optimization}.cpp`);
+      const exe = path.join(tmp, `${name}-${hz}-${optimization}`);
+      fs.writeFileSync(cpp, sourceProgram(source));
+      const compile = run(process.env.CXX || 'g++', [
+        '-std=c++17', `-${optimization}`, '-Wno-unused-parameter',
+        '-fsanitize=undefined,float-cast-overflow', '-fno-sanitize-recover=all',
+        `-DF_CPU=${hz}UL`, '-I', target, cpp, '-o', exe
+      ]);
+      if (compile.status !== 0) throw Error(`COMPILE_FAIL ${name}/${hz}/${optimization}\n${compile.stderr}`);
+      for (const test of tests) {
+        const outcome = run(exe, [test]);
+        if (!mutant && outcome.status !== 0) throw Error(`FAIL ${hz}/${optimization}/${test}\n${outcome.stdout}${outcome.stderr}`);
+        if (mutant && outcome.status !== 2) throw Error(`MUTANT_NOT_CAUGHT ${name}/${hz}/${optimization}/${test}\n${outcome.stdout}${outcome.stderr}`);
+        if (mutant) ++caught; else ++passed;
+      }
+      if (!mutant) {
+        // Each cut is an immediate-write HOST model only. It cannot prove EEPROM
+        // EEPE busy duration, torn-byte power failures, or hardware endurance.
+        for (let cut = 0; cut <= 31; ++cut) {
+          const outcome = run(exe, ['eeprom_cut', String(cut)]);
+          if (outcome.status !== 0) throw Error(`EEPROM_HOST_CUT_FAIL ${hz}/${optimization}/${cut} status=${outcome.status} signal=${outcome.signal}\n${outcome.stdout}${outcome.stderr}`);
+          ++passed;
+        }
+      }
+    }
+    }
+  }
+  console.log(`V107_FULL_SOURCE_NATIVE_GCC_8_16_O0_O2=${passed}/${(cases.length + 32) * 4} PASS`);
+  console.log(`V107_EEPROM_HOST_CUT_SUBSET=128/128 PASS; IMMEDIATE_WRITE_MODEL_ONLY`);
+  console.log(`V107_NEGATIVE_MUTANTS=${caught}/${mutations.length * 4} DETECTED`);
+  console.log(`SOURCE_SHA=${sha}; AVR_COMPILE=NOT_RUN; REAL_TIMING=NOT_RUN; PHYSICAL_NOT_RUN; RELEASE_BLOCKED`);
+} catch (error) {
+  console.error(`V107_SOFTWARE_GATE=FAIL ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

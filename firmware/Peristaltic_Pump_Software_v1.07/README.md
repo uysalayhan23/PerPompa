@@ -6,7 +6,8 @@
 
 - **Aktif Arduino sketch:** [Peristaltic_Pump_Software_v1.07.ino](Peristaltic_Pump_Software_v1.07.ino). İçeriği dondurulmuş [v1.06 .ino](../Peristaltic_Pump_Software_v1.06/Peristaltic_Pump_Software_v1.06.ino) ile **bayt düzeyinde aynıdır**: Git blob `957f963c1d4f59a04f18a896e9f6c92890061a49`. Yalnız dosya/klasör yolu v1.07 olmuştur.
 - Altı header'ın Git blob'ları v1.06 ile aynıdır. LCD `Wire + hd44780_I2Cexp` I²C PCF8574 (SDA=A4, SCL=A5); mevcut STEP/DIR, dozaj hesapları, kalibrasyon, USB V2, Remote, RNG, EEPROM ve restart davranışı değiştirilmedi.
-- **v1.07 için yeni AVR/native derleme veya regresyon koşulmadı.** 2026-11-03 kaynak blob'a bağlı tarihsel AVR 8/16 MHz **2/2 PASS**, tam `setup()/loop()` native **8/8 PASS** (her koşuda 106/106) ve negatif mutant **2/2 yakalandı**, [RAM_20261103_AVR_SOURCE_QA.md](RAM_20261103_AVR_SOURCE_QA.md) içindedir. Bu kanıtlar aynı kaynak blob'una ait tarihsel sonuçlardır; yeni v1.07 klasörünün derleme/ürün onayı değildir.
+- **Yeni v1.07 yazılım QA (28 Kasım):** [SHA-kilitli gerçek-kaynak host güvenlik kapısı](tests/v107-safety-gate.cjs) GCC altında 8/16 MHz `F_CPU` makroları × `-O0/-O2` ile **200/200 yeni HOST_CPP PASS** (72 temel kaynak +128 EEPROM anlık-yazım kesinti modeli) ve **12/12 beklenen negatif mutant yakalaması** verdi. Gerçek Arduino CLI/AVR derlemesi bu aşamada **NOT_RUN**; host modeli fiziksel STOP/EEPROM yazma süresi/güç kesintisi/stack veya ürün onayı değildir. Tekrar: `node firmware/Peristaltic_Pump_Software_v1.07/tests/v107-safety-gate.cjs` (repo kökünden).
+- **Ayrı tarihsel kanıt:** 2026-11-03 kaynak blob'a bağlı AVR 8/16 MHz **2/2 PASS**, tam `setup()/loop()` native **8/8 PASS** (her koşuda 106/106) ve negatif mutant **2/2 yakalandı**, [RAM_20261103_AVR_SOURCE_QA.md](RAM_20261103_AVR_SOURCE_QA.md) içindedir. Bunlar yeni v1.07 AVR çalışması veya ürün kabulü değildir.
 
 ## Korunan 28 Kasım hazırlıkları (önceki v1.06 dosyalarından taşındı)
 
@@ -24,4 +25,4 @@
 - **Reset Seçenek 1**: elektrik geri geldiğinde önceki doz otomatik devam etmez; yeni geçerli START beklenir. Bu, fiziksel güvenlik PASS değildir.
 - **G01–G10 NOT_RUN**, **PHYSICAL_NOT_RUN**, **RELEASE_BLOCKED**. EEPROM **17/48 REVIEW + 31/48 SERVICE_HOLD**, eski **48/48 DO_NOT_PROMOTE**; gerçek EEPROM kesintisi, bütün ISR ve stack tepe hâlâ açık. Sıvı/hortum uyumu, gerçek motor/akış/STOP/PLC ve makine güvenliği fiziksel kabul olmadan PASS olamaz.
 
-**G06 hazırlığı (DOCUMENT_ONLY):** [Sıvı bazlı kabul formuna](FLUID_APPLICATION_ACCEPTANCE_TEMPLATE.md) ölçüm yöntemi, ölçüm belirsizliği ve tekrarlanabilirlik kanıt alanları eklendi; gerçek test ve sayısal kabul limiti yoktur. **Sıradaki tek güvenli iş:** G05 elektriksel kabul ölçüm/şema önkoşullarının yalnız belge/kaynak düzeyinde değerlendirilmesi. Aktif kayıt: [V107_TASKS.md](V107_TASKS.md).
+**Fiziksel kabul aşaması ertelendi:** G06 kabul formu yalnız belge hazırlığıdır; gerçek test ve sayısal kabul limiti yoktur. Kullanıcı kararıyla önce yazılım-doğrulama ilerletilir. **Sıradaki tek güvenli iş:** v1.07 USB/Remote/STOP olay sırası sabit tohumlu host stres QA (SOFT-03). G05 elektriksel kabul aşaması bekler. Aktif kayıt: [V107_TASKS.md](V107_TASKS.md).
