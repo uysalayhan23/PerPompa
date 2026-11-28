@@ -128,3 +128,26 @@ Araç, ayrı simavr checkout'unda gerekiyorsa `make libsimavr` çalıştırır; 
 | ACK-kesme negatif kontrolü | `FAIL yakalandı` | `FAIL yakalandı` |
 
 Yalnız *bu daha uzun simülasyon yolu* için `VIRTUAL_LCD_SIM=2/2 PASS` ve `LCD_NACK_NEGATIVES=2/2 CAUGHT`. Önceki kısa senaryonun `0x07FC` SP değeriyle çelişki yoktur; yeni yol daha fazla fonksiyon ve ISR çağrısına girdi. **Bunun hiçbir sayısı tüm olası yolların gerçek stack tepesini, gerçek elektriksel LCD kabulünü veya güvenlik marjını ispatlamaz.** Sanal EEPROM'da değişiklik olmaması kaydetme işlevinin PASS olduğu değil, **EEPROM yazma-kesişimi `NOT_RUN`** olduğu anlamındadır. `17/48 REVIEW`, `31/48 SERVICE_HOLD`, `48/48 DO_NOT_PROMOTE`, `G01–G10 NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED` kilitleri değişmedi. SOFT-08, yalnız meşru operatör kaydetme yolunun kaynak-kilitli simülasyonunu açmayı hedefler; firmware değişikliği yok.
+
+## 2026-11-28 — gerçek AVR kaynağında operatör-encoder EEPROM save izleme (SOFT-08)
+
+**Yeni sonuç, SOFT-07'den ayrı:** [v107-avr-eeprom-gate.cjs](tests/v107-avr-eeprom-gate.cjs) aynı v1.07/v1.06 `.ino` blob'u `957f963c1d4f59a04f18a896e9f6c92890061a49`, aynı kaynak-kilitli altı header, **16 MHz** ELF SHA256 `243b35b05d5509b3a0b4d4c0ab3bfae5ca4d4f49d773e1a8049737655f96eecd`, **8 MHz** ELF SHA256 `482d7f0cbfc99f87ac30dd360d80b7f3ffd139124919aa1d5c54baae763cbdca`, upstream simavr `13d4ed32433ad7a37bb757b7e0f7dbb5373396c0` ile çalıştırıldı. AVR kaynağı, `.ino` veya header değişmedi; yalnız host araçları ve simüle girişler genişletildi. Fixture [v107-avr-eeprom-fixture.cpp](tests/v107-avr-eeprom-fixture.cpp), üretimin **gerçek `Gate::save` ve `Gate::boot`** koduyla hazırlandı; 1.024 baytlık geçerli (`kNewReady`) başlangıç kayıt görüntüsünde `Cal.=1000` ve meşru ikinci kaydın beklenen görüntüsünde `Cal.=1001` kullanıldı.
+
+**Doğal uygulama rotası:** Simüle **D4/D3 rotary fazları ve D2 button**, gerçek AVR `ClickEncoder::service()`/`getButton()` ve menü akışını çalıştırdı. `Cal.` index `7` üzerine `7` detent, Clicked → `Cal.+1`, Clicked → çıkış, `Save Sett.` index `8` üzerine `1` detent, Clicked → gerçek `saveSettingsAtomic()` → `migrationGate.save()` gözlendi. LCD için yalnız PCF8574-benzeri ACK/latch yazılım stand-in'i vardı; gerçek cihaz davranışı değil. Kayıt sonunda her iki profilde B yuvasının commit baytı `0xA5`, **30 baytlık EEPROM değişimi**, beklenen kaynak-oraklı son görüntüyle **1.024/1.024 bayt birebir eşleşme** doğrulandı. Simavr EEPROM görüntüsü yazma sonucunu gösterir; gerçek programlama süresi veya hold-up güvencesi değildir.
+
+| Kaynak-kilitli SOFT-08 senaryosu | 16 MHz | 8 MHz |
+|---|---:|---:|
+| Cal. düzenle → Save Sett. → ikinci committed EEPROM slot | `PASS`, `1024/1024` | `PASS`, `1024/1024` |
+| Save klik yok, Cal. SRAM'de değişti | `NEGATIVE CAUGHT`, EEPROM aynı | `NEGATIVE CAUGHT`, EEPROM aynı |
+| Witness A bozuk, `migrationBoot=kLocked`, Save klik var | `NEGATIVE CAUGHT`, EEPROM aynı | `NEGATIVE CAUGHT`, EEPROM aynı |
+| Kaydetmede gözlenen AVR komutu | `47.415.373` | `23.641.663` |
+| Toplam Timer1 ISR / TWI ISR / UART RX ISR | `9042 / 3534 / 20` | `9044 / 3534 / 20` |
+| UART UDRE ISR | `0 / NOT_RUN` | `0 / NOT_RUN` |
+| Tamamlanmış SPH→SPL minimumu / model SP–heap min farkı | `0x0763 / 248 bayt` | `0x0763 / 248 bayt` |
+| SPH→SPL tam çift / elenen kısmi ara örnek | `250 / 249` | `250 / 249` |
+| Her 1024 komutta kontrol edilen EEPROM değişim kümeleri | `3` | `3` |
+| İlk/son EEPROM değişim örneği arasındaki TWI/Timer1/UART RX ISR delta | `0 / 1 / 0` | `0 / 0 / 0` |
+
+**Negatif kanıt kapsamı:** Aynı geçerli başlangıç görüntüsünde son Save klik kaldırılınca EEPROM'un **1.024/1.024** baytı korundu (2/2). `Gate::boot` ile `kLocked` olduğu doğrulanan kasıtlı bozuk witness A görüntüsünde Save kliki verildi; kayıt **reddedildi**, EEPROM'un **1.024/1.024** baytı korundu (2/2). Negatifler yalnız dijital yazılım simülasyonu ve kaynak-doğrulama kanıtıdır; eski 48/48 güvensiz recovery adayı **DO_NOT_PROMOTE** kalır.
+
+**Güvenlik sınırı ve açık kesişim:** İlk/son EEPROM farkı, her **1024 AVR komutundaki** anlık simavr EEPROM görüntüsünden çıkarılır. Bu dar örnekleme, EEPROM'un gerçek **EEPE zamanlamasını**, brownout/güç kesmesi sırasını veya gerçek zamanlı TWI kesme eşzamanlılığını vermez. Kayıt aralığında TWI ISR delta **0** gözlendi; o kesişim için **PASS YOK**, `NOT_OBSERVED` olarak tutuldu. Timer1 ISR aralıktaki delta 16/8 MHz `1/0`, UART RX `0/0`; 20 RX daha önce tamamlanmıştı. `ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN`, `REAL_STACK_PEAK=NOT_RUN`, `EEPROM_REAL_WRITE_TIMING=NOT_RUN`, `EEPROM_POWER_CUT=NOT_RUN`, `17/48 REVIEW`, `31/48 SERVICE_HOLD`, eski `48/48 DO_NOT_PROMOTE`, `G01–G10 NOT_RUN`, `PHYSICAL_NOT_RUN` ve **`RELEASE_BLOCKED`** aynı kaldı. SOFT-09 yalnız yazılım simülasyonunda gözlenmeyen TWI/Timer1 kayıt-kesişiminin hedefli uyaran/izlenebilirlik çalışmasıdır.

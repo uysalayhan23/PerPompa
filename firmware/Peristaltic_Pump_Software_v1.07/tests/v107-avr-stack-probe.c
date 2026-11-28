@@ -12,6 +12,7 @@
 #include "avr_uart.h"
 #include "avr_twi.h"
 #include "avr_eeprom.h"
+#include "avr_ioport.h"
 
 typedef struct {
     avr_irq_t *input;
@@ -121,16 +122,18 @@ static uint16_t read_u16(const avr_t *avr, uint16_t address) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--self-test")) return classifier_self_test();
-    if (argc != 11 && argc != 13) {
+    if (argc != 11 && argc != 13 && argc != 19) {
         fputs("USAGE: probe image.bin freq instruction_limit ISR13 ISR16 ISR18 ISR19 ISR24 brkval_addr bss_end [--virtual-lcd|--virtual-lcd-nack lcd_init_addr]\n", stderr);
         return 2;
     }
-    int use_virtual_lcd = argc == 13;
-    if (use_virtual_lcd && strcmp(argv[11], "--virtual-lcd") &&
+    int soft08 = argc == 19;
+    int use_virtual_lcd = argc == 13 || soft08;
+    if (soft08 && strcmp(argv[11], "--soft08-menu") && strcmp(argv[11],"--soft08-no-save"))return 2;
+    if (use_virtual_lcd && !soft08 && strcmp(argv[11], "--virtual-lcd") &&
         strcmp(argv[11], "--virtual-lcd-nack")) return 2;
     if (classifier_self_test()) return 2;
     unsigned long clock = read_number(argv[2], 16000000u);
-    unsigned long limit = read_number(argv[3], 10000000u);
+    unsigned long limit = read_number(argv[3], soft08 ? 120000000u : 10000000u);
     if ((clock != 16000000u && clock != 8000000u) || limit < 300000u) return 2;
     uint32_t vector_pc[5];
     for (unsigned i = 0; i < 5; i++) vector_pc[i] = (uint32_t)read_number(argv[4+i], 32767u);
@@ -138,6 +141,10 @@ int main(int argc, char **argv) {
     uint16_t bss_end = (uint16_t)read_number(argv[10], 2047u);
     if (brkval_address < 0x0100 || bss_end < 0x0100 || brkval_address+1 >= bss_end) return 2;
     uint16_t lcd_ready_address = use_virtual_lcd ? (uint16_t)read_number(argv[12],2047u) : 0;
+    uint16_t menu_addr = soft08 ? (uint16_t)read_number(argv[14],2047u) : 0;
+    uint16_t in_menu_addr = soft08 ? (uint16_t)read_number(argv[15],2047u) : 0;
+    uint16_t in_action_addr = soft08 ? (uint16_t)read_number(argv[16],2047u) : 0;
+    uint16_t boot_addr = soft08 ? (uint16_t)read_number(argv[17],2047u) : 0;
 
     FILE *input = fopen(argv[1], "rb");
     if (!input || fseek(input, 0, SEEK_END)) { perror("firmware_image"); return 2; }
@@ -154,14 +161,27 @@ int main(int argc, char **argv) {
     avr_loadcode(avr, image, (uint32_t)length, 0);
     free(image);
 
-    VirtualLcd lcd = { .latch = 0xff, .ack_enabled = use_virtual_lcd && !strcmp(argv[11],"--virtual-lcd") };
+    VirtualLcd lcd = { .latch = 0xff, .ack_enabled = soft08 || (use_virtual_lcd && !strcmp(argv[11],"--virtual-lcd")) };
     uint8_t ee_before[1024], ee_after[1024];
     avr_eeprom_desc_t ee_desc = { .ee = ee_before, .offset = 0, .size = 1024 };
     if (use_virtual_lcd) {
+        if (soft08) {
+            FILE *e=fopen(argv[13],"rb");
+            if(!e || fread(ee_before,1,1024,e)!=1024 || fclose(e)) return 2;
+            if(avr_ioctl(avr,AVR_IOCTL_EEPROM_SET,&ee_desc))return 2;
+        }
         lcd.input = avr_io_getirq(avr,AVR_IOCTL_TWI_GETIRQ(0),TWI_IRQ_INPUT);
         avr_irq_t *out = avr_io_getirq(avr,AVR_IOCTL_TWI_GETIRQ(0),TWI_IRQ_OUTPUT);
         if (!lcd.input || !out || avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&ee_desc)) return 2;
         avr_irq_register_notify(out, virtual_lcd_twi_hook, &lcd);
+    }
+
+    avr_irq_t *enc_a=soft08 ? avr_io_getirq(avr,AVR_IOCTL_IOPORT_GETIRQ('D'),4) : NULL;
+    avr_irq_t *enc_b=soft08 ? avr_io_getirq(avr,AVR_IOCTL_IOPORT_GETIRQ('D'),3) : NULL;
+    avr_irq_t *enc_btn=soft08 ? avr_io_getirq(avr,AVR_IOCTL_IOPORT_GETIRQ('D'),2) : NULL;
+    if(soft08) {
+        if(!enc_a||!enc_b||!enc_btn)return 2;
+        avr_raise_irq(enc_a,1);avr_raise_irq(enc_b,1);avr_raise_irq(enc_btn,1);
     }
 
     avr_irq_t *uart_input = avr_io_getirq(avr, AVR_IOCTL_UART_GETIRQ('0'), UART_IRQ_INPUT);
@@ -173,8 +193,58 @@ int main(int argc, char **argv) {
     avr_cycle_count_t lowest_cycle = 0;
     SpSampler sampler = {0};
     unsigned long step = 0;
+    uint8_t ee_last[1024],ee_checkpoint[1024];
+    if(soft08) memcpy(ee_last,ee_before,sizeof(ee_last));
+    unsigned eeprom_change_batches=0;
+    unsigned long eeprom_first_step=0,eeprom_last_step=0;
+    unsigned long first_twi=0,first_timer1=0,first_uart_rx=0;
+    unsigned long last_twi=0,last_timer1=0,last_uart_rx=0;
+    avr_cycle_count_t soft08_start=0;
+    int soft08_event_index=-1;
+    int previous_menu=-1,previous_in_menu=-1,previous_action=-1;
+
+    /* Pin-level operator action sequence: Cal menu, edit one notch, exit,
+       Save Settings. Every edge goes via simavr D2/D3/D4 GPIO input IRQ. */
+    struct Soft08Event {uint16_t ms;int a,b,btn;};
+    struct Soft08Event events[45];
+    int event_count=0;
+    int a=1,b=1;
+    for(int segment=0;segment<3;segment++) {
+        int rotations=segment==0?7:1;
+        int startms=segment==0?200:(segment==1?1500:2700);
+        for(int k=0;k<rotations*4;k++){
+            int phase=(k%4+1)%4;
+            a=(phase==0||phase==1)?1:0;
+            b=(phase==0||phase==3)?1:0;
+            events[event_count++]=(struct Soft08Event){(uint16_t)(startms+k*8),a,b,1};
+        }
+        int pressed=segment==0?500:(segment==1?1700:2900);
+        events[event_count++]=(struct Soft08Event){(uint16_t)pressed,a,b,0};
+        events[event_count++]=(struct Soft08Event){(uint16_t)(pressed+100),a,b,1};
+    }
+    if(soft08 && !strcmp(argv[11],"--soft08-no-save"))event_count-=2;
 
     for (; step < limit && avr->state == cpu_Running; step++) {
+        if (soft08) {
+            if(!soft08_start && avr->data[lcd_ready_address] == 1 && observed[0] > 10) {
+                soft08_start=avr->cycle;
+                printf("SOFT08_START cycle=%llu menu=%u boot=%u\n",(unsigned long long)soft08_start,read_u16(avr,menu_addr),avr->data[boot_addr]);
+            }
+            if(soft08_start) {
+                while(soft08_event_index+1<event_count &&
+                  avr->cycle >= soft08_start + (avr_cycle_count_t)events[soft08_event_index+1].ms * clock / 1000) {
+                    const struct Soft08Event *ev=&events[++soft08_event_index];
+                    avr_raise_irq(enc_a,ev->a);avr_raise_irq(enc_b,ev->b);avr_raise_irq(enc_btn,ev->btn);
+                }
+                int m=read_u16(avr,menu_addr), im=avr->data[in_menu_addr], ia=avr->data[in_action_addr];
+                if((m!=previous_menu||im!=previous_in_menu||ia!=previous_action) && step%250==0) {
+                    printf("SOFT08_MENU step=%lu ms=%llu menu=%d in_menu=%d in_action=%d boot=%u\n",
+                    step,(unsigned long long)((avr->cycle-soft08_start)*1000/clock),m,im,ia,avr->data[boot_addr]);
+                    previous_menu=m;previous_in_menu=im;previous_action=ia;
+                }
+                if(avr->cycle >= soft08_start + (avr_cycle_count_t)4400 * clock/1000) break;
+            }
+        }
         /* Harmless delimiter bytes; no START frame or motor operation is sent. */
         if (step >= 100000u && (step - 100000u) % 10000u == 0 && injected < 20) {
             avr_raise_irq(uart_input, (uint32_t)'\n');
@@ -188,6 +258,17 @@ int main(int argc, char **argv) {
         avr->run_cycle_count = 0;
         avr_run(avr);
         for (unsigned i = 0; i < 5; i++) if (avr->pc == vector_pc[i]) observed[i]++;
+
+        if(soft08 && step%1024==0) {
+            avr_eeprom_desc_t check={.ee=ee_checkpoint,.offset=0,.size=1024};
+            if(avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&check))return 2;
+            if(memcmp(ee_last,ee_checkpoint,1024)) {
+                if(!eeprom_change_batches){eeprom_first_step=step;first_twi=observed[4];first_timer1=observed[0];first_uart_rx=observed[2];}
+                eeprom_change_batches++;eeprom_last_step=step;
+                last_twi=observed[4];last_timer1=observed[0];last_uart_rx=observed[2];
+                memcpy(ee_last,ee_checkpoint,1024);
+            }
+        }
 
         int ready = sp_sample_ready(&sampler, instruction);
         if (ready < 0) { fputs("SP_PAIR_SEQUENCE_INVALID\n",stderr); return 2; }
@@ -215,6 +296,15 @@ int main(int argc, char **argv) {
         unsigned lcd_ready = avr->data[lcd_ready_address];
         printf("SOFT07_LCD_RESULT ready=%u i2c_starts=%lu i2c_address_acks=%lu i2c_data_acks=%lu i2c_reads=%lu eeprom_changed=%lu\n",
             lcd_ready,lcd.starts,lcd.address_acks,lcd.data_acks,lcd.reads,different);
+        if(soft08) {
+            FILE *record=fopen(argv[18],"wb");
+            if(!record || fwrite(ee_after,1,1024,record)!=1024 || fclose(record))return 2;
+            printf("SOFT08_RESULT events_completed=%d events_total=%d menu=%u in_menu=%u in_action=%u boot=%u slot_a_commit=%u slot_b_commit=%u eeprom_changed=%lu instructions=%lu cycles=%llu\n",
+              soft08_event_index+1,event_count,read_u16(avr,menu_addr),avr->data[in_menu_addr],avr->data[in_action_addr],avr->data[boot_addr],ee_after[109],ee_after[141],different,step,(unsigned long long)avr->cycle);
+            printf("SOFT08_EEPROM_WINDOW change_batches=%u first_step=%lu last_step=%lu twi_first=%lu twi_last=%lu timer1_first=%lu timer1_last=%lu uart_rx_first=%lu uart_rx_last=%lu\n",
+              eeprom_change_batches,eeprom_first_step,eeprom_last_step,first_twi,last_twi,first_timer1,last_timer1,first_uart_rx,last_uart_rx);
+            return 0;
+        }
         if (lcd_ready != 1 || lcd.address_acks == 0 || lcd.data_acks == 0 ||
             lcd.reads == 0 || different != 0) {
             fputs("SOFT07_VIRTUAL_LCD_SCENARIO=FAIL_OR_NOT_RUN\n",stderr);
