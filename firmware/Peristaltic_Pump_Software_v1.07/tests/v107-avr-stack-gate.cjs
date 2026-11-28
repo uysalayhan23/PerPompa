@@ -46,7 +46,8 @@ function run(binary, args, options = {}) {
   return result.stdout;
 }
 function sourceGate() {
-  check(blob(path.join(active, 'Peristaltic_Pump_Software_v1.07.ino')) === sourceSha,
+  const sketch = path.join(active, 'Peristaltic_Pump_Software_v1.07.ino');
+  check(blob(sketch) === sourceSha,
     'ACTIVE_SOURCE_CHANGED');
   check(blob(path.join(frozen, 'Peristaltic_Pump_Software_v1.06.ino')) === sourceSha,
     'FROZEN_SOURCE_CHANGED');
@@ -55,6 +56,13 @@ function sourceGate() {
       `HEADER_SHA_CHANGED ${file}`);
   }
   console.log('SOURCE_GATE=PASS; V107_AND_FROZEN_V106_UNCHANGED');
+  const serialMethods = [...fs.readFileSync(sketch, 'utf8').matchAll(/\bSerial\s*\.\s*([A-Za-z_]\w*)\s*\(/g)]
+    .map(match => match[1]);
+  check(serialMethods.includes('begin') && serialMethods.includes('read') &&
+    serialMethods.includes('available') &&
+    serialMethods.every(method => ['begin', 'read', 'available'].includes(method)),
+    'SERIAL_SOURCE_USAGE_CHANGED');
+  console.log('SERIAL_SOURCE_METHODS=begin,available,read; SERIAL_TX_API_CALLS=0; UART_UDRE_RUNTIME_COVERAGE=NOT_RUN');
 }
 function nmAddress(symbols, name) {
   const found = symbols.split(/\r?\n/).find(line => line.trim().endsWith(` ${name}`));
@@ -72,6 +80,17 @@ function readResult(output) {
     return Number(fields[key]);
   };
   return { fields, number };
+}
+function readLcd(output) {
+  const line = output.split(/\r?\n/).find(s => s.startsWith('SOFT07_LCD_RESULT '));
+  check(line, 'SOFT07_LCD_REPORT_MISSING');
+  const values = Object.fromEntries(line.slice('SOFT07_LCD_RESULT '.length).split(' ')
+    .map(item => item.split('=')));
+  const get = key => {
+    check(values[key] && /^\d+$/.test(values[key]), `SOFT07_LCD_FIELD_MISSING ${key}`);
+    return Number(values[key]);
+  };
+  return get;
 }
 
 let temp;
@@ -133,8 +152,41 @@ try {
       number('highest_brkval') === 0x066b && number('min_sim_heap_gap') === 426,
     `BOUNDED_SIM_OBSERVATION_CHANGED ${profile.label}`);
     console.log(`${profile.label}_BOUNDED_SIM=PASS INSTRUCTIONS=2000000 MIN_COMPLETED_SP=0x07fc SIM_HEAP_GAP_OBSERVED_MIN=426 UART_RX=20/20 TIMER1_ISR=${number('timer1')} TIMER0_ISR=${number('timer0')} TWI_ISR=${number('twi')} UART_UDRE_ISR=${number('uart_udre')} SPH_SPL_PAIRS=${number('completed_pairs')}`);
+
+    // SOFT-07: a minimal PCF8574-like I2C ACK/latch stand-in opens the LCD
+    // software success path; it does NOT model a real I2C backpack or display.
+    const lcdAddr = nmAddress(nmText, 'lcd_init_ok') & 0xffff;
+    const extended = [image, String(profile.clock), '4000000',
+      ...vectors.map(v => `0x${v.toString(16)}`),
+      `0x${brkval.toString(16)}`, `0x${bssEnd.toString(16)}`];
+    const virtualResult = run(executable, [...extended, '--virtual-lcd', `0x${lcdAddr.toString(16)}`]);
+    const extendedSP = readResult(virtualResult).number;
+    const lcd = readLcd(virtualResult);
+    const expectedSp = profile.label === '16MHz' ? 0x07ce : 0x07c4;
+    const expectedGap = profile.label === '16MHz' ? 355 : 345;
+    check(extendedSP('instructions') === 4000000 && extendedSP('min_completed_sp') === expectedSp &&
+      extendedSP('min_sim_heap_gap') === expectedGap && extendedSP('completed_pairs') === 30 &&
+      extendedSP('interim_skipped') === 29 && extendedSP('pending_pair') === 0 &&
+      extendedSP('invalid_sp') === 0 && extendedSP('heap_collision') === 0 &&
+      extendedSP('injected_uart') === 20 && extendedSP('uart_rx') === 20 &&
+      extendedSP('uart_udre') === 0 && extendedSP('twi') === 474 &&
+      lcd('ready') === 1 && lcd('i2c_starts') === 90 &&
+      lcd('i2c_address_acks') === 83 && lcd('i2c_data_acks') === 291 &&
+      lcd('i2c_reads') === 3 && lcd('eeprom_changed') === 0,
+    `SOFT07_VIRTUAL_LCD_OBSERVATION_CHANGED ${profile.label}`);
+
+    const negative = cp.spawnSync(executable,
+      [...extended, '--virtual-lcd-nack', `0x${lcdAddr.toString(16)}`],
+      { encoding:'utf8', timeout:180000, maxBuffer:8*1024*1024 });
+    check(!negative.error && negative.status === 2 &&
+      negative.stderr.includes('SOFT07_VIRTUAL_LCD_SCENARIO=FAIL_OR_NOT_RUN') &&
+      readLcd(negative.stdout)('ready') === 0 &&
+      readLcd(negative.stdout)('i2c_address_acks') === 0,
+    `SOFT07_NEGATIVE_NACK_NOT_CAUGHT ${profile.label}`);
+    console.log(`${profile.label}_VIRTUAL_LCD_SIM=PASS LCD_READY=1 TWI_ISR=${extendedSP('twi')} MIN_COMPLETED_SP=0x${expectedSp.toString(16)} MIN_MODEL_HEAP_GAP=${expectedGap} EEPROM_CHANGED=0 UART_UDRE_ISR=0 LCD_NACK_NEGATIVE=CAUGHT`);
   }
   console.log(`SOFT06_BOUNDED_AVR_SIM=2/2 PASS; SOURCE_SHA=${sourceSha}; SIMAVR_COMMIT=${simavrSha}`);
+  console.log('SOFT07_VIRTUAL_LCD_SIM=2/2 PASS; LCD_NACK_NEGATIVES=2/2 CAUGHT; EEPROM_SAVE_PATH=NOT_RUN; UART_UDRE_SOURCE_NOT_REFERENCED');
   console.log('ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN; REAL_STACK_PEAK=NOT_RUN; EEPROM_POWER_CUT=NOT_RUN; G01_G10=NOT_RUN; PHYSICAL_NOT_RUN; RELEASE_BLOCKED');
 } catch (error) {
   console.error(`SOFT06_AVR_SIM_GATE=FAIL_OR_NOT_RUN ${error.message}`);

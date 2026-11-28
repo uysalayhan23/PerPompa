@@ -107,3 +107,24 @@ Her iki profilde ATmega328P'nin derlenmiş kesme tablosu aynı sınıflandırmay
 Araç, ayrı simavr checkout'unda gerekiyorsa `make libsimavr` çalıştırır; kendi geçici dizininde C probunu host `gcc` ile derler, gerçek AVR görüntülerini simüle eder ve temp dosyalarını kaldırır. **GitHub Actions, kart upload veya fiziksel donanım çağrısı yapmaz.** SP tutarlılığı için `SP_SAMPLER_CLASSIFIER=PASS`, yarım SPH/SPL çifti ve ikinci SPH negatifleri **2/2 yakalandı**; kasıtlı ters ELF profil sırası `exit 2 / ELF_PROFILE_OR_SHA_MISMATCH` ile durduruldu. Her iki profil için bağımsız `BOUNDED_AVR_SIM=2/2 PASS` alındı. Ayrı gerçek-kaynak host regresyonu bu iş sırasında yeniden çalıştırıldı: **208/208 HOST_CPP PASS** ve **16/16 mutant yakalandı**. Bu son tekrar **AVR_COMPILE PASS'i değildir**; SOFT-04 gerçek AVR derleme kanıtı ayrıca korunur.
 
 **Açık kapsam:** 20 UART RX olayı tetiklendi ancak TX/UDRE gerçek kaynak-akışı tetiklenmedi; gerçek I²C cihaz davranışı ve LCD normal başarı yolu, tüm olası kesme sıraları, EEPROM gerçek programlama süresi/power-cut, fiziksel STOP ve motor akışı sınanmadı. `ALL_PATHS_ISR_STACK=REVIEW/NOT_RUN`, `REAL_STACK_PEAK=NOT_RUN`, `EEPROM 17/48 REVIEW + 31/48 SERVICE_HOLD`, eski `48/48 DO_NOT_PROMOTE`, `G01–G10 NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED` aynen. SOFT-07 yalnız bu açık simülasyon kesişimini dar QA düzeyinde araştırır; firmware mimarisi veya dozaj hesabı değişmez.
+
+## 2026-11-28 — doğal UART TX yolu ve sanal LCD'nin karşılaştırmalı AVR simülasyonu (SOFT-07)
+
+**Yeni, önceki SOFT-06 örneğinden ayrı sınırlı QA:** Aynı aktif `.ino` Git blob `957f963c1d4f59a04f18a896e9f6c92890061a49` ile SOFT-06'nın tam ELF SHA256 kilitleri ve upstream simavr `13d4ed32433ad7a37bb757b7e0f7dbb5373396c0` korunarak [v107-avr-stack-gate.cjs](tests/v107-avr-stack-gate.cjs) ve [v107-avr-stack-probe.c](tests/v107-avr-stack-probe.c) genişletildi. `.ino` kaynakta doğrudan `Serial` çağrıları yalnız `begin`, `available`, `read` olarak doğrulandı; `Serial.write/print/println` ve doğal gönderim olayı yok. Derlenmiş UART UDRE ISR sembolü mevcut olsa da gözlenen simülasyonlarda bu ISR **0 kez** devreye girdi. Kaynakta bulunmayan TX davranışı veya register zorlaması üretilmedi; `UART_UDRE_RUNTIME_COVERAGE=NOT_RUN`.
+
+**SOFT-07 pozitif/negatif izolasyonu:** Önceki sanal I²C aygıtı olmayan iki milyon-komut örneğinden farklı olarak, bu kez `0x27` adresli **PCF8574-benzeri yalnız ACK ve çıkış-latch okuma stand-in** kullanıldı. Bu sanal çevre aygıtı **gerçek PCF8574 I/O elektriği, HD44780 LCD, LCD kontrastı veya bütün pin eşlemelerini taklit etmez**. Yine de gerçek derlenmiş AVR firmware'i 4 milyon komut boyunca çalıştırıldığında `lcd_init_ok=1` yazılım durumu, I²C'de 83 adres ACK + 291 veri ACK + 3 okuma ve 474 TWI kesmesi iki profilde de gözlendi. Karşıt negatif koşulda sanal ACK kapatıldığında `lcd_init_ok=0`, 2/2 beklenen `exit 2` yakalandı.
+
+| Sınırlı SOFT-07 simülasyon gözlemi | 16 MHz | 8 MHz |
+|---|---:|---:|
+| İşlenen AVR komutu | `4.000.000` | `4.000.000` |
+| I²C sanal-aygıt ACK ve LCD yazılım açılışı | `PASS / lcd_init_ok=1` | `PASS / lcd_init_ok=1` |
+| TWI ISR giriş sayısı | `474` | `474` |
+| UART RX | `20/20` | `20/20` |
+| UART UDRE/TX | `0 / NOT_RUN` | `0 / NOT_RUN` |
+| Gözlenen en düşük tamamlanmış simüle SP | `0x07CE` | `0x07C4` |
+| Eşzamanlı örneklerde gözlenen minimum simüle SP–heap üstü uzaklık | `355 bayt` | `345 bayt` |
+| Tamamlanan `SPH→SPL` çiftleri / reddedilen kısmi örnekler | `30` / `29` | `30` / `29` |
+| Başlangıca göre değişen simavr EEPROM bayt sayısı | `0` | `0` |
+| ACK-kesme negatif kontrolü | `FAIL yakalandı` | `FAIL yakalandı` |
+
+Yalnız *bu daha uzun simülasyon yolu* için `VIRTUAL_LCD_SIM=2/2 PASS` ve `LCD_NACK_NEGATIVES=2/2 CAUGHT`. Önceki kısa senaryonun `0x07FC` SP değeriyle çelişki yoktur; yeni yol daha fazla fonksiyon ve ISR çağrısına girdi. **Bunun hiçbir sayısı tüm olası yolların gerçek stack tepesini, gerçek elektriksel LCD kabulünü veya güvenlik marjını ispatlamaz.** Sanal EEPROM'da değişiklik olmaması kaydetme işlevinin PASS olduğu değil, **EEPROM yazma-kesişimi `NOT_RUN`** olduğu anlamındadır. `17/48 REVIEW`, `31/48 SERVICE_HOLD`, `48/48 DO_NOT_PROMOTE`, `G01–G10 NOT_RUN`, `PHYSICAL_NOT_RUN`, `RELEASE_BLOCKED` kilitleri değişmedi. SOFT-08, yalnız meşru operatör kaydetme yolunun kaynak-kilitli simülasyonunu açmayı hedefler; firmware değişikliği yok.

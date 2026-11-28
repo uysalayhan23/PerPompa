@@ -10,6 +10,42 @@
 #include "sim_avr.h"
 #include "sim_io.h"
 #include "avr_uart.h"
+#include "avr_twi.h"
+#include "avr_eeprom.h"
+
+typedef struct {
+    avr_irq_t *input;
+    uint8_t latch;
+    int ack_enabled;
+    unsigned long starts;
+    unsigned long address_acks;
+    unsigned long data_acks;
+    unsigned long reads;
+} VirtualLcd;
+
+/* SOFT-07 software-only PCF8574-style ACK/latch stand-in, not an LCD model.
+ * NACK other 7-bit I2C addresses; no device protocol or electrical behavior. */
+static void virtual_lcd_twi_hook(struct avr_irq_t *irq, uint32_t value, void *param) {
+    (void)irq;
+    VirtualLcd *lcd = param;
+    avr_twi_msg_irq_t frame;
+    frame.u.v = value;
+    uint8_t flags = frame.u.twi.msg, addr = frame.u.twi.addr;
+    if (flags & TWI_COND_START) {
+        lcd->starts++;
+        if (lcd->ack_enabled && (addr >> 1) == 0x27) {
+            avr_raise_irq(lcd->input, avr_twi_irq_msg(TWI_COND_ACK,addr,1));
+            lcd->address_acks++;
+        }
+    } else if (lcd->ack_enabled && (flags & TWI_COND_WRITE) && (addr >> 1) == 0x27) {
+        lcd->latch = frame.u.twi.data;
+        avr_raise_irq(lcd->input, avr_twi_irq_msg(TWI_COND_ACK,addr,1));
+        lcd->data_acks++;
+    } else if (lcd->ack_enabled && (flags & TWI_COND_READ) && (addr >> 1) == 0x27) {
+        avr_raise_irq(lcd->input, avr_twi_irq_msg(TWI_COND_READ | TWI_COND_ACK,addr,lcd->latch));
+        lcd->reads++;
+    }
+}
 
 typedef struct {
     unsigned long high_writes;
@@ -85,10 +121,13 @@ static uint16_t read_u16(const avr_t *avr, uint16_t address) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--self-test")) return classifier_self_test();
-    if (argc != 11) {
-        fputs("USAGE: probe image.bin freq instruction_limit ISR13 ISR16 ISR18 ISR19 ISR24 brkval_addr bss_end\n", stderr);
+    if (argc != 11 && argc != 13) {
+        fputs("USAGE: probe image.bin freq instruction_limit ISR13 ISR16 ISR18 ISR19 ISR24 brkval_addr bss_end [--virtual-lcd|--virtual-lcd-nack lcd_init_addr]\n", stderr);
         return 2;
     }
+    int use_virtual_lcd = argc == 13;
+    if (use_virtual_lcd && strcmp(argv[11], "--virtual-lcd") &&
+        strcmp(argv[11], "--virtual-lcd-nack")) return 2;
     if (classifier_self_test()) return 2;
     unsigned long clock = read_number(argv[2], 16000000u);
     unsigned long limit = read_number(argv[3], 10000000u);
@@ -98,6 +137,7 @@ int main(int argc, char **argv) {
     uint16_t brkval_address = (uint16_t)read_number(argv[9], 2047u);
     uint16_t bss_end = (uint16_t)read_number(argv[10], 2047u);
     if (brkval_address < 0x0100 || bss_end < 0x0100 || brkval_address+1 >= bss_end) return 2;
+    uint16_t lcd_ready_address = use_virtual_lcd ? (uint16_t)read_number(argv[12],2047u) : 0;
 
     FILE *input = fopen(argv[1], "rb");
     if (!input || fseek(input, 0, SEEK_END)) { perror("firmware_image"); return 2; }
@@ -113,6 +153,16 @@ int main(int argc, char **argv) {
     if (avr_init(avr) < 0 || avr->ramend != 0x08ffu) return 2;
     avr_loadcode(avr, image, (uint32_t)length, 0);
     free(image);
+
+    VirtualLcd lcd = { .latch = 0xff, .ack_enabled = use_virtual_lcd && !strcmp(argv[11],"--virtual-lcd") };
+    uint8_t ee_before[1024], ee_after[1024];
+    avr_eeprom_desc_t ee_desc = { .ee = ee_before, .offset = 0, .size = 1024 };
+    if (use_virtual_lcd) {
+        lcd.input = avr_io_getirq(avr,AVR_IOCTL_TWI_GETIRQ(0),TWI_IRQ_INPUT);
+        avr_irq_t *out = avr_io_getirq(avr,AVR_IOCTL_TWI_GETIRQ(0),TWI_IRQ_OUTPUT);
+        if (!lcd.input || !out || avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&ee_desc)) return 2;
+        avr_irq_register_notify(out, virtual_lcd_twi_hook, &lcd);
+    }
 
     avr_irq_t *uart_input = avr_io_getirq(avr, AVR_IOCTL_UART_GETIRQ('0'), UART_IRQ_INPUT);
     if (!uart_input) return 2;
@@ -157,6 +207,20 @@ int main(int argc, char **argv) {
         sampler.high_writes, sampler.interim_skipped, sampler.pairs_completed,
         sampler.pending, invalid_sp, collision, injected,
         observed[0], observed[1], observed[2], observed[3], observed[4]);
+    if (use_virtual_lcd) {
+        ee_desc.ee = ee_after;
+        if (avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&ee_desc)) return 2;
+        unsigned long different = 0;
+        for (unsigned k = 0; k < 1024; k++) if (ee_before[k] != ee_after[k]) different++;
+        unsigned lcd_ready = avr->data[lcd_ready_address];
+        printf("SOFT07_LCD_RESULT ready=%u i2c_starts=%lu i2c_address_acks=%lu i2c_data_acks=%lu i2c_reads=%lu eeprom_changed=%lu\n",
+            lcd_ready,lcd.starts,lcd.address_acks,lcd.data_acks,lcd.reads,different);
+        if (lcd_ready != 1 || lcd.address_acks == 0 || lcd.data_acks == 0 ||
+            lcd.reads == 0 || different != 0) {
+            fputs("SOFT07_VIRTUAL_LCD_SCENARIO=FAIL_OR_NOT_RUN\n",stderr);
+            return 2;
+        }
+    }
     avr_terminate(avr);
     if (step != limit || sampler.pending || invalid_sp || collision || injected != 20 ||
         lowest_sp == UINT16_MAX || observed[0] == 0 || observed[1] == 0 ||
