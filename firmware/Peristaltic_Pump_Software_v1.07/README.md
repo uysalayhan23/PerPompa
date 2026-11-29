@@ -2,7 +2,13 @@
 
 **POL-02 (28 Kasım 2026, kullanıcı onaylı):** Aktif çalışma klasörü **v1.07**; dondurulmuş **v1.06'nın hiçbir dosyası (belgeler dahil) değiştirilmez**. v1.06, başlangıç `aa40a04f5563f0be61523bcac6c2e8daca1d5cce` commit'inin **29 dosya/blob** durumuna geri alınmış korunmuş referanstır. v1.05 korunmuş önceki referans, v1.04 arşivdir.
 
-## SOFT-24 — Güncel sınırlı AVR yeniden-boot kanıtı (29 Kasım 2026)
+## SOFT-25 — D5 Remote LOW boot ve iki kez START/STOP; resmî AVR derleyici kanıtı (29 Kasım 2026)
+
+Aktif v1.07 üretim `.ino` **`672d765a13068990efdd24f160602e41d6deea8f`** ve korunmuş v1.06 29/29 dosya değişmedi. [SOFT-25 kapısı](tests/v107-p004-soft25-gate.cjs), kaynak algoritmalarıyla üretilen 38 sentetik kesik/tam EEPROM görüntüsünde gerçek derlenmiş AVR 8/16 MHz komutlarını D5 **boot LOW → 15 ms HIGH paraziti → 30 ms'den uzun HIGH bırakma → yeni LOW → HIGH STOP → tekrar LOW START/HIGH STOP** sırasıyla sınadı: **38/38 sınırlı AVR_SIM PASS**. Bunların **24'ünde** geçerli eski kayıt ve HW izniyle iki yeni START/STOP gerçekleşti; **14'ünde** migration/HW izin engeli motor STEP'ini sıfırda tuttu. Boot LOW ve kısa parazit sırasında izinsiz STEP/RNG/USB START **0**; EEPROM görüntüsü değişimi **0**.
+
+Resmî Arduino AVR-GCC **`7.3.0-atmel3.6.1-arduino7`** arşiv SHA256'sı doğrulandı, **2/2 yeniden derleme** tamamlandı; 16/8 MHz `.text+.data` FLASH SHA256 değerleri tarihsel resmî **`c2d82b8a...` / `03f2ba62...`** çiftine birebir eşleşti. SOFT-25 **38/38** ve SOFT-24 yeniden-boot regresyonu **38/38**, resmî ELF ikililerinde ayrıca PASS; kaynak-native **264/264** ve **48/48** kasıtlı negatif yeniden doğrulandı. Önceki SOFT-24 alternatif GCC kayıtları tarihsel gözlemdir; son resmî recheck **`2/2 MATCH`**. Sanal LCD'nin 8 MHz ikinci START zamanlaması test penceresini etkilediği için **SOFT-26** ayrı Remote STOP gecikmesi sınır incelemesine ayrıldı. Elektriksel D5/EEPE, motor, fiziksel STOP ve G01–G10 **NOT_RUN**; **`RELEASE_BLOCKED`**. Ayrıntılar [güncel ortak devir](V107_TASKS.md) ve [AVR kabul kaydında](AVR_ACCEPTANCE.md). GitHub Actions/branch yok; saatlik otomasyon korundu.
+
+## SOFT-24 — Tarihsel sınırlı AVR yeniden-boot kanıtı (29 Kasım 2026)
 
 Kaynak `.ino` Git blob **`672d765a13068990efdd24f160602e41d6deea8f`** ve donmuş v1.06 **29/29** dosyası değişmedi. [SOFT-24 kapısı](tests/v107-p004-soft24-gate.cjs), gerçek `Store`/`Gate` algoritmasından üretilen 38 sentetik EEPROM kesinti görüntüsünü 8/16 MHz için derlenmiş ATmega328P ELF'lerine yeniden-boot'ta enjekte etti: **38/38 AVR_SIM PASS; yanlış STEP/RNG/USB START 0; boot sırasında EEPROM değişimi 0**; 28 `kNewReady`, 8 `kLocked`, 2 `kLegacyNeedsReview` eşleşti. Güncel kaynak native **264/264 PASS**, negatif-mutant **48/48 yakalandı**; fiziksel `NOT_RUN`, `RELEASE_BLOCKED`.
 
