@@ -10,7 +10,7 @@ const crypto=require('node:crypto');
 const cp=require('node:child_process');
 const repoActive=path.resolve(__dirname,'..');
 const frozen=path.resolve(repoActive,'..','Peristaltic_Pump_Software_v1.06');
-const candidateBlob='47eb6bfe5ac265771249f363426494f2e589dfa6';
+const candidateBlob='cac6a6388dce0f35472159e4e82e1d4ffa21a2af';
 const frozenBlob='957f963c1d4f59a04f18a896e9f6c92890061a49';
 const simavrSha='13d4ed32433ad7a37bb757b7e0f7dbb5373396c0';
 const headers={
@@ -22,10 +22,10 @@ const headers={
   'v2-parser.h':'1933e7f86d9fc8a4aff4d6c2ac6e2e5714ceafe8'
 };
 const profiles=[
-  {tag:'16MHz',clock:16000000,flash:27020,
-    flashSha:'7ddfe428ca8363980ecf25eb7c02eec539146e11a15650577486241f838aab10'},
-  {tag:'8MHz',clock:8000000,flash:27016,
-    flashSha:'a1d15c884db4f8a6ae5588961537e7e1fb9793ae5dd68da22cbc9dd232f451ab'}
+  {tag:'16MHz',clock:16000000,flash:27052,
+    flashSha:'69ee40249306f56741bc5219ec6e6d9eae8d20fd719d6246cf4f1246e8e1b79f'},
+  {tag:'8MHz',clock:8000000,flash:27048,
+    flashSha:'fec3682e05ad72eeed5194513aae300af883ed5249eefb9ed1c569f27594ae5f'}
 ];
 const old8Sha='e258f3c1c865e86c257c11b937e7fca8ebdb1841576e17ec747e38c48913b01c';
 const times={

@@ -271,6 +271,11 @@ void setup(){
   Serial.begin(BAUD);
 
   // set up the LCD's number of columns and rows:
+#ifdef __AVR__
+  // Bound Wire's TWI STOP wait even inside its ISR. A stuck TWSTO must not
+  // mask UART STOP reception indefinitely; the physical STOP chain remains mandatory.
+  Wire.setWireTimeout(1000, true);
+#endif
   lcd_init_ok = (lcd.begin(LCD_COLUMNS, LCD_ROWS) == 0);
   if (!lcd_init_ok) { hwForceIdle(); return; }
   // Print a message to the LCD.

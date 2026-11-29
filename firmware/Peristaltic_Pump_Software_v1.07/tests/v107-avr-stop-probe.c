@@ -306,6 +306,47 @@ int main(int argc,char **argv) {
   int irq_sample_ready=0;
   int next_wire=0;
   uint32_t wire_stop_us=0;
+  /* SOFT-18 read-only fault model: force a documented TWI STOP-wait loop's
+   * TWSTO bit high during an LCD repaint while the USB pump is running.
+   * Only enabled by explicit QA environment variables and NOT electrical. */
+  const char *fault_val_text=getenv("PERPOMPA_SOFT18_VAL_CHANGE_ADDR");
+  const char *fault_cache_text=getenv("PERPOMPA_SOFT18_LCD_CACHE_ADDR");
+  const char *fault_stop_text=getenv("PERPOMPA_SOFT18_TWI_STOP_ADDR");
+  const char *fault_timeout_text=getenv("PERPOMPA_SOFT18_TWI_TIMEOUT_ADDR");
+  const int fault_enabled=usb_wire_mode&&fault_val_text&&fault_cache_text&&
+                           fault_stop_text&&fault_timeout_text;
+  const char *fault_at_text=getenv("PERPOMPA_SOFT18_FAULT_AT_MS");
+  const unsigned long fault_at_ms=fault_at_text?
+    read_num(fault_at_text,2900):1160ul;
+  const uint16_t fault_val=fault_enabled?(uint16_t)read_num(fault_val_text,2047):0;
+  const uint16_t fault_cache=fault_enabled?(uint16_t)read_num(fault_cache_text,2047):0;
+  const uint32_t fault_stop=fault_enabled?(uint32_t)read_num(fault_stop_text,32767):0;
+  const uint32_t fault_timeout=fault_enabled?(uint32_t)read_num(fault_timeout_text,32767):0;
+  int fault_refresh=0,fault_active=0,fault_timeout_hit=0;
+  unsigned long fault_wait_hits=0;
+  avr_cycle_count_t fault_start_cycle=0,fault_timeout_cycle=0;
+  /* SOFT-18: instruction-level ISR entry/RETI + global IRQ mask duration.
+   * This samples tested execution paths, not every possible ISR/stack path. */
+  const char *rx_vec_text=getenv("PERPOMPA_SOFT18_RX_VECTOR_ADDR");
+  const char *timer_vec_text=getenv("PERPOMPA_SOFT18_TIMER1_VECTOR_ADDR");
+  const char *twi_vec_text=getenv("PERPOMPA_SOFT18_TWI_VECTOR_ADDR");
+  const int timing_enabled=usb_wire_mode&&rx_vec_text&&timer_vec_text&&twi_vec_text;
+  const uint32_t isr_vec[3]={
+    timing_enabled?(uint32_t)read_num(rx_vec_text,32767):0,
+    timing_enabled?(uint32_t)read_num(timer_vec_text,32767):0,
+    timing_enabled?(uint32_t)read_num(twi_vec_text,32767):0
+  };
+  avr_uart_t *uart_model=NULL;
+  if(timing_enabled) {
+    for(avr_io_t *io=avr->io_port;io;io=io->next)
+      if(io->kind&&!strcmp(io->kind,"uart")) {uart_model=(avr_uart_t *)io;break;}
+    if(!uart_model)return 2;
+  }
+  unsigned long isr_hits[3]={0},isr_reti[3]={0};
+  avr_cycle_count_t max_isr_cycles[3]={0},max_rx_irq_lag=0,max_irq_mask=0;
+  avr_cycle_count_t mask_since=0,isr_since=0,first_x_ring_cycle=0;
+  avr_cycle_count_t first_usb_stop_cycle=0;
+  int mask_active=0,active_isr=-1;
   int had_action=0,was_action=0,started_steps=0;
   int inhibit_injected=0;
   int rollover_injected=0;
@@ -375,6 +416,25 @@ int main(int argc,char **argv) {
           if(w->value=='x')wire_stop_us=w->us;
           irq_sent++;avr_raise_irq(uart,w->value);
         }
+      }
+      if(fault_enabled&&ms>=fault_at_ms&&!fault_refresh&&avr->data[usb_addr]) {
+        avr->data[fault_cache]=0;
+        avr->data[fault_val]=1;
+        fault_refresh=1;
+      }
+      if(fault_enabled&&fault_refresh&&!fault_timeout_hit) {
+        if(avr->pc==fault_timeout) {
+          fault_timeout_hit=1;
+          fault_timeout_cycle=avr->cycle;
+          fault_active=0;
+        } else if(avr->pc==fault_stop+0x2au) {
+          fault_wait_hits++;
+          if(!fault_active) {
+            fault_active=1;
+            fault_start_cycle=avr->cycle;
+          }
+        }
+        if(fault_active)avr->data[0xbcu]|=0x10u;
       }
       if(irq_instrumented&&!irq_sample_ready&&ms>=950) {
         irq_prev_head=avr->data[irq_serial+25];
@@ -466,6 +526,7 @@ int main(int argc,char **argv) {
       }
       if(was_usb_start&&!running_usb) {
         usb_stops++;
+        if(timing_enabled&&!first_usb_stop_cycle)first_usb_stop_cycle=avr->cycle;
         last_usb_stop_ms=ms;
         step_rises_at_last_usb_stop=step_rises;
         if(!first_usb_stop_ms) {
@@ -487,11 +548,44 @@ int main(int argc,char **argv) {
       }
       was_action=action;
     }
+    int completing_reti=0;
+    if(timing_enabled&&start) {
+      if(!avr->sreg[S_I]) {
+        if(!mask_active){mask_active=1;mask_since=avr->cycle;}
+      } else if(mask_active) {
+        const avr_cycle_count_t masked=avr->cycle-mask_since;
+        if(masked>max_irq_mask)max_irq_mask=masked;
+        mask_active=0;
+      }
+      for(int k=0;k<3;k++)if(avr->pc==isr_vec[k]) {
+        isr_hits[k]++;
+        active_isr=k;isr_since=avr->cycle;
+        if(k==0&&uart_model->rxc_raise_time &&
+           avr->cycle>=uart_model->rxc_raise_time) {
+          const avr_cycle_count_t lag=avr->cycle-uart_model->rxc_raise_time;
+          if(lag>max_rx_irq_lag)max_rx_irq_lag=lag;
+        }
+      }
+      if(active_isr>=0&&avr->pc<32766u&&
+         avr->flash[avr->pc]==0x18&&avr->flash[avr->pc+1]==0x95)
+        completing_reti=1;
+    }
     avr->run_cycle_count=0;avr_run(avr);
+    if(completing_reti) {
+      const avr_cycle_count_t spent=avr->cycle-isr_since;
+      isr_reti[active_isr]++;
+      if(spent>max_isr_cycles[active_isr])max_isr_cycles[active_isr]=spent;
+      active_isr=-1;
+    }
     if(irq_instrumented&&irq_sample_ready) {
       const unsigned h=avr->data[irq_serial+25];
       const unsigned t=avr->data[irq_serial+26];
       if(h>=64||t>=64)return 2;
+      if(timing_enabled&&!first_x_ring_cycle&&h!=irq_prev_head &&
+         avr->cycle>start && avr->cycle-start<(avr_cycle_count_t)1700u*(fcpu/1000u)) {
+        const unsigned previous=(h+63u)%64u;
+        if(avr->data[irq_serial+29u+previous]=='x')first_x_ring_cycle=avr->cycle;
+      }
       irq_stored+=(h+64u-irq_prev_head)%64u;
       irq_read+=(t+64u-irq_prev_tail)%64u;
       const unsigned occupancy=(h+64u-t)%64u;
@@ -503,9 +597,13 @@ int main(int argc,char **argv) {
     if(step_high&&!old_step){step_rises++;started_steps=1;}
     old_step=step_high;
   }
+  if(timing_enabled&&mask_active&&avr->cycle>=mask_since) {
+    const avr_cycle_count_t masked=avr->cycle-mask_since;
+    if(masked>max_irq_mask)max_irq_mask=masked;
+  }
   ee.ee=after;if(avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&ee))return 2;
   unsigned ee_diff=0;for(unsigned i=0;i<1024;i++)if(before[i]!=after[i])ee_diff++;
-  printf("SOFT10_RESULT mode=%s phase=%d events=%d/%d instructions=%lu lcd=%u menu=%u action=%u remote_started=%u usb_start=%u rng=%u rng_port=%u step_port=%u first_action_ms=%lu last_stop_ms=%lu step_rises_at_stop=%lu step_rises=%lu resumes=%u resume_ms=%lu step_rises_at_resume=%lu pre_stop_rises=%lu quiet_rises=%lu end_rises=%lu eeprom_changed=%u i2c_acks=%lu inhibit_injected=%u first_stop_remote_latched=%u first_stop_step_rises=%lu rollover_injected=%d millis_initial=%lu millis_final=%lu rollover_observed_ms=%lu usb_starts=%u usb_stops=%u first_usb_start_ms=%lu last_usb_start_ms=%lu first_usb_stop_ms=%lu last_usb_stop_ms=%lu step_rises_at_first_usb_start=%lu step_rises_at_first_usb_stop=%lu step_rises_at_last_usb_stop=%lu budget_injected=%d budget_rx_size=%d budget_drop_seen=%d budget_drop_cleared=%d budget_stop_offset=%d step_rises_at_second_usb_start=%lu irq_sent=%u irq_stored=%u irq_read=%u irq_dor_seen=%u irq_xoff=%u irq_xon=%u irq_peak=%u wire_events=%d/%d wire_stop_us=%lu\n",
+  printf("SOFT10_RESULT mode=%s phase=%d events=%d/%d instructions=%lu lcd=%u menu=%u action=%u remote_started=%u usb_start=%u rng=%u rng_port=%u step_port=%u first_action_ms=%lu last_stop_ms=%lu step_rises_at_stop=%lu step_rises=%lu resumes=%u resume_ms=%lu step_rises_at_resume=%lu pre_stop_rises=%lu quiet_rises=%lu end_rises=%lu eeprom_changed=%u i2c_acks=%lu inhibit_injected=%u first_stop_remote_latched=%u first_stop_step_rises=%lu rollover_injected=%d millis_initial=%lu millis_final=%lu rollover_observed_ms=%lu usb_starts=%u usb_stops=%u first_usb_start_ms=%lu last_usb_start_ms=%lu first_usb_stop_ms=%lu last_usb_stop_ms=%lu step_rises_at_first_usb_start=%lu step_rises_at_first_usb_stop=%lu step_rises_at_last_usb_stop=%lu budget_injected=%d budget_rx_size=%d budget_drop_seen=%d budget_drop_cleared=%d budget_stop_offset=%d step_rises_at_second_usb_start=%lu irq_sent=%u irq_stored=%u irq_read=%u irq_dor_seen=%u irq_xoff=%u irq_xon=%u irq_peak=%u wire_events=%d/%d wire_stop_us=%lu fault_refresh=%d fault_wait_hits=%lu fault_timeout_hit=%d fault_cycles=%llu isr_rx=%lu/%lu isr_timer1=%lu/%lu isr_twi=%lu/%lu isr_max_rx=%llu isr_max_timer1=%llu isr_max_twi=%llu max_irq_mask=%llu max_rxc_rxirq_lag=%llu first_x_ring_cycle=%llu first_usb_stop_cycle=%llu\n",
     mode,phase,next_event,event_count,steps,avr->data[lcd_addr],word(avr,menu_addr),
     avr->data[action_addr],avr->data[remote_addr],avr->data[usb_addr],
     avr->data[rng_addr],(avr->data[0x28]&1)!=0,(avr->data[0x2b]&(1<<7))!=0,
@@ -521,7 +619,15 @@ int main(int argc,char **argv) {
     budget_injected,budget_rx_size,budget_drop_seen,budget_drop_cleared,
     budget_stop_offset,step_rises_at_second_usb_start,
     irq_sent,irq_stored,irq_read,irq_dor_seen,uart_flow.xoff,uart_flow.xon,
-    irq_peak,next_wire,wire_count,(unsigned long)wire_stop_us);
+    irq_peak,next_wire,wire_count,(unsigned long)wire_stop_us,
+    fault_refresh,fault_wait_hits,fault_timeout_hit,
+    (unsigned long long)(fault_active?(avr->cycle-fault_start_cycle):
+       (fault_timeout_cycle>fault_start_cycle?fault_timeout_cycle-fault_start_cycle:0)),
+    isr_hits[0],isr_reti[0],isr_hits[1],isr_reti[1],isr_hits[2],isr_reti[2],
+    (unsigned long long)max_isr_cycles[0],(unsigned long long)max_isr_cycles[1],
+    (unsigned long long)max_isr_cycles[2],(unsigned long long)max_irq_mask,
+    (unsigned long long)max_rx_irq_lag,
+    (unsigned long long)first_x_ring_cycle,(unsigned long long)first_usb_stop_cycle);
   if(!start||!had_action||(!started_steps&&!usb_roll_mode)||
       (!dose_mode&&!at_pre_stop&&!usb_roll_mode)||
       ((!at_quiet||!at_end)&&!usb_roll_mode)||

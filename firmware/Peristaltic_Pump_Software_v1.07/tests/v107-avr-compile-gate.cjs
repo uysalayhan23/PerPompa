@@ -11,7 +11,7 @@ const cp = require('node:child_process');
 
 const active = path.resolve(__dirname, '..');
 const frozen = path.resolve(active, '..', 'Peristaltic_Pump_Software_v1.06');
-const sourceSha = '47eb6bfe5ac265771249f363426494f2e589dfa6';
+const sourceSha = 'cac6a6388dce0f35472159e4e82e1d4ffa21a2af';
 const frozenSha = '957f963c1d4f59a04f18a896e9f6c92890061a49';
 const headers = {
   'hw-setup-profile.h': '4e4bcc7e13730917c436137edd3ce56d6c09d09e',

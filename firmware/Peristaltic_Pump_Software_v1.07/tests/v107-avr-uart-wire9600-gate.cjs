@@ -11,7 +11,7 @@ const crypto=require('node:crypto');
 const cp=require('node:child_process');
 const active=path.resolve(__dirname,'..');
 const frozen=path.resolve(active,'..','Peristaltic_Pump_Software_v1.06');
-const sourceSha='47eb6bfe5ac265771249f363426494f2e589dfa6';
+const sourceSha='cac6a6388dce0f35472159e4e82e1d4ffa21a2af';
 const frozenSha='957f963c1d4f59a04f18a896e9f6c92890061a49';
 const simSha='13d4ed32433ad7a37bb757b7e0f7dbb5373396c0';
 const headers={
@@ -23,8 +23,8 @@ const headers={
  'v2-parser.h':'1933e7f86d9fc8a4aff4d6c2ac6e2e5714ceafe8'
 };
 const profiles=[
- {name:'16MHz',cpu:16000000,length:27020,sha:'7ddfe428ca8363980ecf25eb7c02eec539146e11a15650577486241f838aab10'},
- {name:'8MHz',cpu:8000000,length:27016,sha:'a1d15c884db4f8a6ae5588961537e7e1fb9793ae5dd68da22cbc9dd232f451ab'}
+ {name:'16MHz',cpu:16000000,length:27052,sha:'69ee40249306f56741bc5219ec6e6d9eae8d20fd719d6246cf4f1246e8e1b79f'},
+ {name:'8MHz',cpu:8000000,length:27048,sha:'fec3682e05ad72eeed5194513aae300af883ed5249eefb9ed1c569f27594ae5f'}
 ];
 function check(ok,what){if(!ok)throw Error(what);}
 function sha256(b){return crypto.createHash('sha256').update(b).digest('hex');}
@@ -134,6 +134,6 @@ try {
  }
  console.log(`SOFT17_9600BAUD_1042US=${passed}/50 PASS MAX_SOFTWARE_RX_PEAK=${peak} `+
   `MAX_ISOLATED_STOP_LAG_MS=${maxIsolatedStopLag} `+
-  'SIMAVR_MODEL_ONLY NO_FIRMWARE_CHANGE PHYSICAL_NOT_RUN');
+  'SIMAVR_MODEL_ONLY CURRENT_SOURCE_PINNED PHYSICAL_NOT_RUN');
 } catch(e){console.error('SOFT17_WIRE_BLOCKED',e.message);process.exitCode=2;}
 finally{if(tmp)fs.rmSync(tmp,{recursive:true,force:true});}
