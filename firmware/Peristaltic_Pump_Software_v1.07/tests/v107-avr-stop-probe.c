@@ -44,6 +44,69 @@ static uint32_t dword(const avr_t *a,uint16_t addr) {
          ((uint32_t)a->data[addr+2]<<16) | ((uint32_t)a->data[addr+3]<<24);
 }
 
+/* SOFT-19: bounded, coherent per-instruction AVR SP observation. An OUT SPH
+ * before OUT SPL temporarily exposes a false combined stack address; never
+ * count that intermediate value as an actual stack high-water mark. */
+typedef struct {
+  unsigned high_writes,pairs_completed,interim_skipped,pending,interim;
+  unsigned samples,lowest_sp,lowest_heap_gap,highest_heap;
+  int initialized,collision;
+} SpWatermark;
+static int sp_out_register(uint16_t opcode) {
+  if((opcode&0xf800u)!=0xb800u)return -1;
+  const unsigned reg=((opcode>>5)&0x30u)|(opcode&0x0fu);
+  return reg==0x3du||reg==0x3eu?(int)reg:-1;
+}
+static int sp_unclassified_store(uint16_t opcode,uint16_t next_word) {
+  /* Direct 32-bit STS to the data-space SPH/SPL registers is not an OUT pair;
+   * reject it instead of measuring a torn value. Indirect data stores remain
+   * outside this static classifier's coverage and are declared REVIEW. */
+  return (opcode&0xfe0fu)==0x9200u&&
+         (next_word==0x005du||next_word==0x005eu);
+}
+static int sp_sample_classify(SpWatermark *s,uint16_t opcode) {
+  const int reg=sp_out_register(opcode);
+  if(reg==0x3e) {
+    if(s->pending)return -1;
+    s->pending=1;s->interim=0;s->high_writes++;return 0;
+  }
+  if(!s->pending)return reg==0x3d?-1:s->initialized;
+  if(reg==0x3d) {
+    s->pending=0;s->initialized=1;s->pairs_completed++;return 1;
+  }
+  s->interim_skipped++;
+  return ++s->interim<=4?0:-1;
+}
+static int sp_account(SpWatermark *s,unsigned sp,unsigned heap) {
+  if(sp<0x100u||sp>0x8ffu||heap<0x100u||heap>0x8ffu||sp<=heap) {
+    s->collision=1;return -1;
+  }
+  if(sp<s->lowest_sp)s->lowest_sp=sp;
+  if(heap>s->highest_heap)s->highest_heap=heap;
+  if(sp-heap<s->lowest_heap_gap)s->lowest_heap_gap=sp-heap;
+  s->samples++;return 0;
+}
+static int sp_self_test(void) {
+  SpWatermark s={.lowest_sp=0xffffu,.lowest_heap_gap=0xffffu};
+  if(sp_sample_classify(&s,0xbfde)!=0||
+     sp_sample_classify(&s,0xbe0f)!=0||
+     sp_sample_classify(&s,0xbfcd)!=1||!s.initialized||
+     sp_account(&s,0x8f0u,0x675u)||s.samples!=1||
+     s.lowest_heap_gap!=0x27bu)return 2;
+  SpWatermark incomplete={0};
+  if(sp_sample_classify(&incomplete,0xbfde)!=0||
+     sp_sample_classify(&incomplete,0xbe0f)!=0||!incomplete.pending)return 2;
+  if(sp_sample_classify(&incomplete,0xbfde)!=-1)return 2;
+  SpWatermark collision={0};
+  if(sp_account(&collision,0x670u,0x675u)!=-1||!collision.collision)return 2;
+  if(!sp_unclassified_store(0x9200u,0x005eu)||
+     !sp_unclassified_store(0x9200u,0x005du)||
+     sp_unclassified_store(0x9200u,0x0060u)||
+     sp_sample_classify(&s,0xbfcd)!=-1)return 2;
+  puts("SOFT19_SP_SELFTEST=PASS INCOMPLETE_PAIR_NEGATIVE=CAUGHT DOUBLE_SPH_NEGATIVE=CAUGHT HEAP_COLLISION_NEGATIVE=CAUGHT UNCLASSIFIED_STS_SP_NEGATIVE=CAUGHT UNPAIRED_SPL_NEGATIVE=CAUGHT");
+  return 0;
+}
+
 enum {ENC_A=0,ENC_B,ENC_BTN,REMOTE,UART};
 typedef struct {int ms;uint8_t kind,value;} Event;
 static Event events[270];static int event_count;
@@ -101,6 +164,7 @@ static void uart_xon_hook(struct avr_irq_t *irq,uint32_t value,void *opaque) {
 }
 
 int main(int argc,char **argv) {
+  if(argc==2&&!strcmp(argv[1],"--soft19-self-test"))return sp_self_test();
   if(argc!=12&&argc!=14) {
     fputs("USAGE: probe image.bin fcpu seed.eep lcd menu action remote_started usb_start rng mode phase [timer0_millis_addr simulated_roll_ms]\n",stderr);
     return 2;
@@ -364,6 +428,12 @@ int main(int argc,char **argv) {
   unsigned long last_trace_ms=(unsigned long)-1;
   unsigned trace_previous_n=256,trace_previous_held=256,trace_previous_active=256;
   unsigned trace_previous_drop=256;
+  const char *stack_brk_text=getenv("PERPOMPA_SOFT19_BRKVAL_ADDR");
+  const char *stack_end_text=getenv("PERPOMPA_SOFT19_BSS_END");
+  const int stack_enabled=stack_brk_text&&stack_end_text;
+  const uint16_t stack_brk=stack_enabled?(uint16_t)read_num(stack_brk_text,2046):0;
+  const uint16_t stack_end=stack_enabled?(uint16_t)read_num(stack_end_text,2047):0;
+  SpWatermark watermark={.lowest_sp=0xffffu,.lowest_heap_gap=0xffffu};
   avr_cycle_count_t start=0;unsigned long steps=0;
   for(;steps<110000000u&&avr->state==cpu_Running;steps++) {
     if(!start&&avr->data[lcd_addr]==1)start=avr->cycle;
@@ -570,7 +640,24 @@ int main(int argc,char **argv) {
          avr->flash[avr->pc]==0x18&&avr->flash[avr->pc+1]==0x95)
         completing_reti=1;
     }
+    const uint16_t sp_opcode=stack_enabled&&avr->pc<32766u?
+      (uint16_t)avr->flash[avr->pc]|((uint16_t)avr->flash[avr->pc+1]<<8):0;
+    if(stack_enabled&&avr->pc<32764u&&
+       sp_unclassified_store(sp_opcode,(uint16_t)avr->flash[avr->pc+2]|((uint16_t)avr->flash[avr->pc+3]<<8))) {
+      fputs("SOFT19_UNCLASSIFIED_STACK_POINTER_STORE\n",stderr);return 2;
+    }
+    const int sp_ready=stack_enabled?sp_sample_classify(&watermark,sp_opcode):0;
+    if(sp_ready<0){fputs("SOFT19_STACK_INCOHERENT_SPH_SPL\n",stderr);return 2;}
     avr->run_cycle_count=0;avr_run(avr);
+    if(stack_enabled&&sp_ready&&avr->state==cpu_Running) {
+      const unsigned sp=(unsigned)avr->data[0x5du]|((unsigned)avr->data[0x5eu]<<8);
+      const unsigned brk=word(avr,stack_brk);
+      const unsigned heap=brk>stack_end?brk:stack_end;
+      if(sp_account(&watermark,sp,heap)) {
+        fprintf(stderr,"SOFT19_STACK_HEAP_COLLISION sp=0x%x heap=0x%x\n",sp,heap);
+        return 2;
+      }
+    }
     if(completing_reti) {
       const avr_cycle_count_t spent=avr->cycle-isr_since;
       isr_reti[active_isr]++;
@@ -600,6 +687,15 @@ int main(int argc,char **argv) {
   if(timing_enabled&&mask_active&&avr->cycle>=mask_since) {
     const avr_cycle_count_t masked=avr->cycle-mask_since;
     if(masked>max_irq_mask)max_irq_mask=masked;
+  }
+  if(stack_enabled) {
+    if(!watermark.samples||!watermark.pairs_completed||watermark.pending||
+       watermark.collision||watermark.lowest_sp==0xffffu)return 2;
+    printf("SOFT19_STACK min_sp=0x%04x watermark_bytes=%u min_heap_gap=%u max_heap=0x%04x samples=%u sph_spl_pairs=%u skipped_interim=%u collision=%d\n",
+      watermark.lowest_sp,0x8ffu-watermark.lowest_sp,
+      watermark.lowest_heap_gap,watermark.highest_heap,
+      watermark.samples,watermark.pairs_completed,
+      watermark.interim_skipped,watermark.collision);
   }
   ee.ee=after;if(avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&ee))return 2;
   unsigned ee_diff=0;for(unsigned i=0;i<1024;i++)if(before[i]!=after[i])ee_diff++;
