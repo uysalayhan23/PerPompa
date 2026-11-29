@@ -20,6 +20,9 @@ void boot(bool migrated, bool hwReady, bool bootLow = false, bool lcdWorks = tru
   hostStepRises = 0;
   hostLcdBeginOk = lcdWorks;
   hostReleaseD5DuringLcdPrint = false;
+  hostPulseDuringLcdPrint = false;
+  hostPulseHighGapMs = 40;
+  hostPulseBurstCount = 1;
   Serial.inject("");
   if (migrated) {
     int values[perpompa_p004::kItems] = {};
@@ -46,7 +49,11 @@ void boot(bool migrated, bool hwReady, bool bootLow = false, bool lcdWorks = tru
   check(!in_action && !usb_start, "no saved motion resumes");
 }
 
-void tick(unsigned long advanceMs = 2) { loop(); hostMs += advanceMs; }
+void tick(unsigned long advanceMs = 2) {
+  loop();
+  // The real TimerOne ISR runs once per millisecond, even while loop waits.
+  for (unsigned long i = 0; i < advanceMs; ++i){ ++hostMs; Timer1.fire(); }
+}
 
 std::string usbPumpFrame() {
   const std::string content = "@2|p|1000|0";
@@ -406,6 +413,34 @@ int main(int argc, char** argv) {
     tick();
     check(hostStepRises == 1 && rng_running,
           "Pulse release during repaint still permits a legitimate STEP");
+  } else if (test == "remote_pulse_lcd_close" || test == "remote_pulse_lcd_bounce" ||
+             test == "remote_pulse_lcd_overflow") {
+    boot(true, true, false, true, false);
+    check(menu[10].value == REMOTE_PULSE && remote_armed,
+          "Pulse close-pair setup has valid source settings and HIGH arm");
+    hostPins[5] = LOW;
+    tick(40); // First qualified LOW is captured by Timer1 during this interval.
+    lcd_cache_valid = false; // Force the real source's LCD write path.
+    hostPulseDuringLcdPrint = true;
+    hostPulseHighGapMs = test == "remote_pulse_lcd_close" ? 40 : 20;
+    if(test == "remote_pulse_lcd_overflow"){
+      hostPulseHighGapMs = 40;
+      hostPulseBurstCount = 4; // Bounded ISR queue must fail closed if overrun.
+    }
+    tick(); // The first START repaints LCD while ISR captures the second pair.
+    check(!hostPulseDuringLcdPrint && hostPins[5] == HIGH,
+          "independent second contact occurred inside real source LCD repaint");
+    tick(40);tick();
+    if(test == "remote_pulse_lcd_overflow"){
+      check(!remote_started && !in_action && !rng_running && hostPins[7] == LOW,
+            "overflowing distinct Pulse requests must stop and inhibit the motor");
+    }else if(test == "remote_pulse_lcd_close"){
+      check(!remote_started && !in_action && !rng_running && hostPins[7] == LOW,
+            "distinct 40ms HIGH gap must deliver second Pulse STOP after LCD");
+    }else{
+      check(remote_started && in_action,
+            "20ms HIGH bounce must not act as a distinct Pulse STOP");
+    }
   } else if (test == "remote_pulse_stop") {
     boot(true, true);
     hostPins[5] = LOW;

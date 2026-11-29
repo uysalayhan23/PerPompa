@@ -11,7 +11,7 @@ const target = path.resolve(__dirname, '..');
 const sketchFile = path.join(target, 'Peristaltic_Pump_Software_v1.07.ino');
 const bytes = fs.readFileSync(sketchFile);
 const sha = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-const sourceSha = '372c01899bf567156167d87fb492be80c7c9bbaf';
+const sourceSha = 'e240b0439c981518f59e734da830fd1399ba9b58';
 if (sha !== sourceSha) {
   console.error('SOURCE_CHANGED: v1.07 source SHA gate BLOCKED', sha);
   process.exit(2);
@@ -31,11 +31,24 @@ const cases = [
   'usb_budget_whitespace',
   'usb_irq_window_race', 'usb_timeout',
   'remote_boot_low', 'remote_hold_lcd_release', 'remote_pulse_lcd_release',
+  'remote_pulse_lcd_close', 'remote_pulse_lcd_bounce', 'remote_pulse_lcd_overflow',
   'remote_pulse_stop', 'remote_debounce',
   'remote_hold_stress', 'usb_sequence_stress', 'remote_stale_click',
   'remote_dose_hold_latch', 'remote_dose_hw_inhibit', 'dose_finish'
 ];
 const mutations = [
+  {
+    name: 'PULSE_ISR_LOW_EVENT_DROPPED',
+    before: 'if (remote_pulse_irq_pending < 3) ++remote_pulse_irq_pending;',
+    after: 'if (false && remote_pulse_irq_pending < 3) ++remote_pulse_irq_pending;',
+    caughtBy: 'remote_pulse_lcd_close'
+  },
+  {
+    name: 'PULSE_ISR_DEBOUNCE_BYPASSED',
+    before: '(uint32_t)(now - remote_pulse_irq_change_ms) >= REMOTE_DEBOUNCE_MS',
+    after: 'true',
+    caughtBy: 'remote_pulse_lcd_bounce'
+  },
   {
     name: 'HOLD_LCD_RELEASE_POST_START_GUARD_REMOVED',
     before: 'if (menu[10].value == REMOTE_HOLD && digitalRead(REMOTE_PIN) != LOW){',

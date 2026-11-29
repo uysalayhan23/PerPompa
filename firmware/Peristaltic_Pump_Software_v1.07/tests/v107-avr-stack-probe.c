@@ -149,7 +149,8 @@ int main(int argc, char **argv) {
     int soft09 = argc == 20;
     /* SOFT-24/25 use source-generated synthetic EEPROM interruption images;
      * neither mode models real power cuts, contact bounce or EEPE busy time. */
-    int soft28 = argc == 19 && !strcmp(argv[11],"--soft28-pulse");
+    int soft29 = argc == 19 && !strcmp(argv[11],"--soft29-close");
+    int soft28 = argc == 19 && (!strcmp(argv[11],"--soft28-pulse")||soft29);
     int soft26 = argc == 19 && (!strcmp(argv[11],"--soft26-stop")||soft28);
     int soft27 = soft26 && getenv("PERPOMPA_SOFT27_CONCURRENT") != NULL;
     int soft25 = argc == 19 && (!strcmp(argv[11],"--soft25-remote")||soft26);
@@ -299,6 +300,13 @@ int main(int argc, char **argv) {
     const uint16_t soft26_millis_addr=soft26&&soft26_millis_text?
         (uint16_t)read_number(soft26_millis_text,2043u):0;
     if(soft26&&(!soft26_stop_ms||soft26_stop_ms<=200||!soft26_millis_addr))return 2;
+    const char *soft29_last_read_text=getenv("PERPOMPA_SOFT29_LAST_READ_ADDR");
+    const char *soft29_last_change_text=getenv("PERPOMPA_SOFT29_LAST_CHANGE_ADDR");
+    const uint16_t soft29_last_read_addr=soft29&&soft29_last_read_text?
+        (uint16_t)read_number(soft29_last_read_text,2047u):0;
+    const uint16_t soft29_last_change_addr=soft29&&soft29_last_change_text?
+        (uint16_t)read_number(soft29_last_change_text,2043u):0;
+    if(soft29&&(!soft29_last_read_addr||!soft29_last_change_addr))return 2;
     const char *soft27_twi_val=getenv("PERPOMPA_SOFT27_TWI_VAL_ADDR");
     const char *soft27_twi_cache=getenv("PERPOMPA_SOFT27_TWI_CACHE_ADDR");
     const char *soft27_twi_stop=getenv("PERPOMPA_SOFT27_TWI_STOP_PC");
@@ -410,10 +418,21 @@ int main(int argc, char **argv) {
     const uint8_t soft25_events_value[]={1,0,1,0,1,0,1};
     unsigned soft25_next_event=0,soft25_next_check=0;
     const unsigned soft28_sample_ms[]={400,600,780,960,1140};
+    const unsigned soft29_sample_ms[]={350,470,580,700,1000};
+    const char *soft29_second_text=getenv("PERPOMPA_SOFT29_SECOND_LOW_MS");
+    const char *soft29_width_text=getenv("PERPOMPA_SOFT29_SECOND_WIDTH_MS");
+    const unsigned soft29_second=soft29&&soft29_second_text?
+        (unsigned)read_number(soft29_second_text,900u):360u;
+    const unsigned soft29_width=soft29&&soft29_width_text?
+        (unsigned)read_number(soft29_width_text,300u):100u;
+    if(soft29&&(soft29_second<=soft26_stop_ms||soft29_second+soft29_width>=1100u))return 2;
     unsigned soft28_next_edge=0,soft28_next_sample=0;
     unsigned soft28_states[5]={0},soft28_actions[5]={0};
     unsigned soft28_stable[5]={0},soft28_armed[5]={0};
     unsigned long soft28_steps[5]={0};
+    unsigned soft29_last_reads[5]={0};
+    uint32_t soft29_last_changes[5]={0},soft29_millis_samples[5]={0};
+    uint32_t soft29_sample_pcs[5]={0};
     unsigned long soft25_steps[8]={0};
     uint8_t soft25_armed[8]={0},soft25_started[8]={0},soft25_action[8]={0};
     uint8_t soft25_rng[8]={0},soft25_stable[8]={0};
@@ -500,14 +519,15 @@ int main(int argc, char **argv) {
                         soft26_millis_at_release=read_u32(avr,soft26_millis_addr);
                     }
                     if(soft28){
-                        /* Pulse mode toggles on each debounced LOW closure;
-                         * a HIGH release only prepares the next LOW edge.
-                         * A 225ms first release is below debounce and needs
-                         * four later closures; 240/350ms need only three. */
-                        const unsigned later=(soft26_stop_ms<230u)?4u:3u;
+                        /* SOFT-29 deliberately moves a second, individually
+                         * debounced contact toward the blocking LCD repaint.
+                         * SOFT-28's wider-separated contacts stay unchanged. */
+                        const unsigned later=soft29?1u:(soft26_stop_ms<230u)?4u:3u;
                         while(soft28_next_edge<2u*later){
                             const unsigned i=soft28_next_edge;
-                            const unsigned when=450u+(i/2u)*180u+(i%2u?50u:0u);
+                            const unsigned when=soft29?
+                                soft29_second+(i%2u?soft29_width:0u):
+                                450u+(i/2u)*180u+(i%2u?50u:0u);
                             if(elapsed<(avr_cycle_count_t)when*clock/1000u)break;
                             const unsigned state=i%2u?1u:0u;
                             if(state)soft25_ext.value|=0x20u;
@@ -517,13 +537,20 @@ int main(int argc, char **argv) {
                             soft28_next_edge++;
                         }
                         while(soft28_next_sample<5u&&elapsed>=
-                            (avr_cycle_count_t)soft28_sample_ms[soft28_next_sample]*clock/1000u){
+                            (avr_cycle_count_t)(soft29?soft29_sample_ms[soft28_next_sample]:
+                                soft28_sample_ms[soft28_next_sample])*clock/1000u){
                             const unsigned i=soft28_next_sample++;
                             soft28_states[i]=avr->data[soft25_started_addr];
                             soft28_actions[i]=avr->data[in_action_addr];
                             soft28_stable[i]=avr->data[soft25_stable_addr];
                             soft28_armed[i]=avr->data[soft24_remote_addr];
                             soft28_steps[i]=soft24_step_rises;
+                            if(soft29){
+                                soft29_last_reads[i]=avr->data[soft29_last_read_addr];
+                                soft29_last_changes[i]=read_u32(avr,soft29_last_change_addr);
+                                soft29_millis_samples[i]=read_u32(avr,soft26_millis_addr);
+                                soft29_sample_pcs[i]=avr->pc;
+                            }
                         }
                     }
                     if(!soft26_first_start&&avr->data[soft25_started_addr])
@@ -785,7 +812,8 @@ int main(int argc, char **argv) {
             if(!reboot_record || fwrite(ee_after,1,1024,reboot_record)!=1024 ||
                fclose(reboot_record))return 2;
             if(soft28){
-                printf("SOFT28_PULSE_RESULT ready=%u boot=%u cal=%u release_ms=%u wrap=%d high=%d low=%d released=%d edges=%u samples=%u start_events=%u stop_events=%u steps=%lu rng=%u action=%u started=%u stable=%u armed=%u usb=%u step_high=%u eeprom_changed=%lu uart_sent=%u uart_rx=%lu twi_fault=%u twi_wait=%u twi_timeout=%u min_heap_gap=%u",
+                printf("%s ready=%u boot=%u cal=%u release_ms=%u wrap=%d high=%d low=%d released=%d edges=%u samples=%u start_events=%u stop_events=%u steps=%lu rng=%u action=%u started=%u stable=%u armed=%u usb=%u step_high=%u eeprom_changed=%lu uart_sent=%u uart_rx=%lu twi_fault=%u twi_wait=%u twi_timeout=%u min_heap_gap=%u second_low_ms=%u second_width_ms=%u first_start_us=%llu",
+                    soft29?"SOFT29_CLOSE_RESULT":"SOFT28_PULSE_RESULT",
                     avr->data[lcd_ready_address],avr->data[boot_addr],
                     read_u16(avr,menu_addr+7u*20u+4u),soft26_stop_ms,
                     soft26_wrap,soft26_high_sent,soft26_low_sent,
@@ -796,10 +824,15 @@ int main(int argc, char **argv) {
                     avr->data[soft24_remote_addr],avr->data[soft24_usb_addr],
                     (unsigned)((avr->data[0x2b]&(1u<<7))!=0),different,
                     soft27_uart_sent,observed[2],soft27_fault_refresh,
-                    soft27_fault_wait_hits,soft27_fault_timeout_hit,min_heap_gap);
+                    soft27_fault_wait_hits,soft27_fault_timeout_hit,min_heap_gap,
+                    soft29_second,soft29_width,
+                    soft26_first_start?(unsigned long long)((soft26_first_start-soft08_start)*1000000u/clock):0ull);
                 for(unsigned i=0;i<5u;i++)printf(" p%u=%u,%u,%lu,%u,%u",i,
                     soft28_states[i],soft28_actions[i],soft28_steps[i],
                     soft28_stable[i],soft28_armed[i]);
+                if(soft29)for(unsigned i=0;i<5u;i++)
+                    printf(" q%u=%u,%u,%u,%u",i,soft29_last_reads[i],
+                        soft29_last_changes[i],soft29_millis_samples[i],soft29_sample_pcs[i]);
                 putchar('\n');
                 avr_terminate(avr);return 0;
             }

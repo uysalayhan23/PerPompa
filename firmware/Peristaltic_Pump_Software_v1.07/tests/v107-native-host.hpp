@@ -12,6 +12,8 @@
 #define OUTPUT 1
 #define INPUT_PULLUP 2
 #define A0 14
+#define ATOMIC_RESTORESTATE 0
+#define ATOMIC_BLOCK(_) for (bool host_atomic_once = true; host_atomic_once; host_atomic_once = false)
 using byte = unsigned char;
 using boolean = bool;
 
@@ -21,6 +23,10 @@ int hostPins[32] = {};
 int hostStepRises = 0;
 bool hostLcdBeginOk = true;
 bool hostReleaseD5DuringLcdPrint = false; // QA-only contact edge inside blocking repaint.
+bool hostPulseDuringLcdPrint = false;
+unsigned long hostPulseHighGapMs = 40;
+unsigned int hostPulseBurstCount = 1;
+void hostPulseInsideLcd();
 
 unsigned long millis() { return hostMs; }
 void delay(unsigned long ms) { hostMs += ms; }
@@ -39,6 +45,7 @@ public:
   void noBlink() {}
   void setCursor(int, int) {}
   size_t print(const char* s) {
+    if (hostPulseDuringLcdPrint) hostPulseInsideLcd();
     if(hostReleaseD5DuringLcdPrint){
       hostPins[5] = HIGH;
       hostReleaseD5DuringLcdPrint = false;
@@ -46,6 +53,7 @@ public:
     return strlen(s);
   }
   size_t write(char) {
+    if (hostPulseDuringLcdPrint) hostPulseInsideLcd();
     if(hostReleaseD5DuringLcdPrint){
       hostPins[5] = HIGH;
       hostReleaseD5DuringLcdPrint = false;
@@ -69,8 +77,21 @@ public:
 
 struct TimerMock {
   void initialize(unsigned long) {}
-  void attachInterrupt(void (*)()) {}
+  void (*callback)() = nullptr;
+  void attachInterrupt(void (*cb)()) { callback = cb; }
+  void fire() { if (callback) callback(); }
 } Timer1;
+void hostPulseInsideLcd() {
+  hostPulseDuringLcdPrint = false;
+  const auto spend = [](unsigned long count) {
+    for (unsigned long i = 0; i < count; ++i){ ++hostMs; Timer1.fire(); }
+  };
+  for(unsigned int n = 0; n < hostPulseBurstCount; ++n){
+    hostPins[5] = HIGH; spend(hostPulseHighGapMs);
+    hostPins[5] = LOW; spend(100);
+  }
+  hostPins[5] = HIGH; spend(40);
+}
 
 struct HostEeprom {
   byte memory[1024];

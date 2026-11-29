@@ -55,6 +55,14 @@ bool remote_stable_state = HIGH;
 bool remote_started = false;
 bool remote_armed = false; // Require stable released input before first remote start.
 unsigned long remote_last_change_ms = 0;
+// Pulse contacts are sampled by the existing 1ms Timer1 tick so LCD/I2C
+// repaint cannot hide a complete HIGH/LOW pair from the main-loop debounce.
+volatile uint8_t remote_pulse_irq_last = HIGH;
+volatile uint8_t remote_pulse_irq_stable = HIGH;
+volatile uint32_t remote_pulse_irq_change_ms = 0;
+volatile uint8_t remote_pulse_irq_pending = 0;
+volatile bool remote_pulse_irq_released = true;
+volatile bool remote_pulse_irq_overflow = false;
 
 //RNG RUNNING STATUS ----------------------------------------------------------------------
 // A0 is a digital-capable pin on the Pro Mini. Use a relay driver/module, not a bare coil.
@@ -158,6 +166,12 @@ void setup(){
  remote_last_read = digitalRead(REMOTE_PIN);
  remote_stable_state = remote_last_read;
  remote_armed = (remote_stable_state == HIGH);
+ remote_pulse_irq_last = remote_last_read;
+ remote_pulse_irq_stable = remote_last_read;
+ remote_pulse_irq_change_ms = millis();
+ remote_pulse_irq_pending = 0;
+ remote_pulse_irq_released = remote_armed;
+ remote_pulse_irq_overflow = false;
  digitalWrite(MOTOR_DIR_PIN,LOW);
  digitalWrite(MOTOR_STEP_PIN,LOW);
 
@@ -607,6 +621,24 @@ handle_remote_input();
 
 void timerIsr() {
   encoder->service();
+#ifdef __AVR__
+  const uint8_t reading = (PIND & _BV(PD5)) ? HIGH : LOW;
+#else
+  const uint8_t reading = digitalRead(REMOTE_PIN);
+#endif
+  const uint32_t now = millis();
+  if (reading != remote_pulse_irq_last){
+    remote_pulse_irq_last = reading;
+    remote_pulse_irq_change_ms = now;
+  } else if (reading != remote_pulse_irq_stable &&
+             (uint32_t)(now - remote_pulse_irq_change_ms) >= REMOTE_DEBOUNCE_MS){
+      remote_pulse_irq_stable = reading;
+      if (reading == HIGH) remote_pulse_irq_released = true;
+      else if (remote_pulse_irq_released){
+        if (remote_pulse_irq_pending < 3) ++remote_pulse_irq_pending;
+        else remote_pulse_irq_overflow = true;
+      }
+  }
 }
 
 //_____________________________________________________________________________________________
@@ -758,6 +790,37 @@ void remote_stop(){
 }
 
 void handle_remote_input(){
+  if (menu[10].value == REMOTE_PULSE){
+    uint8_t stable, pending;
+    bool released, overflow;
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE){
+      stable = remote_pulse_irq_stable;
+      pending = remote_pulse_irq_pending;
+      released = remote_pulse_irq_released;
+      overflow = remote_pulse_irq_overflow;
+      remote_pulse_irq_pending = 0;
+      remote_pulse_irq_overflow = false;
+    }
+    remote_stable_state = stable;
+    if (!remote_armed){
+      if (released) remote_armed = true;
+      else return;
+    }
+    if (overflow){
+      remote_stop();
+      hwForceIdle();
+      return;
+    }
+    while (pending--){
+      if (in_action && menu_number_1 == 0) remote_stop();
+      else remote_start();
+    }
+    return;
+  }
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE){
+    remote_pulse_irq_pending = 0; // Hold uses the original main-loop debounce.
+    remote_pulse_irq_overflow = false;
+  }
   bool reading = digitalRead(REMOTE_PIN);
   if (reading != remote_last_read){
     remote_last_change_ms = millis();
