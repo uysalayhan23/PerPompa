@@ -399,6 +399,36 @@ int main(int argc, char **argv) {
     if(soft33_contact&&(!soft33_low_ms||soft33_width_ms<35u||
         soft33_low_ms+soft33_width_ms>=8000u||!soft33_lcd_pc))return 2;
     if(soft33_stall&&(!soft33_stop||!soft33_timeout||!soft33_max_stalls))return 2;
+    /* SOFT-34 is an opt-in real-D5 GPIO burst during encoder Save navigation.
+     * Each qualified ISR LOW must originate from the pin, not a pending-byte
+     * write. Timeout injection is bounded at the firmware's TWSTO wait site. */
+    const char *soft34_start_text=soft31?getenv("PERPOMPA_SOFT34_START_MS"):NULL;
+    const int soft34_contact=soft34_start_text!=NULL;
+    const unsigned soft34_start=soft34_contact?
+        (unsigned)read_number(soft34_start_text,7000u):0;
+    const unsigned soft34_count=soft34_contact?
+        (unsigned)read_number(getenv("PERPOMPA_SOFT34_COUNT"),8u):0;
+    const unsigned soft34_period=soft34_contact?
+        (unsigned)read_number(getenv("PERPOMPA_SOFT34_PERIOD_MS"),500u):0;
+    const unsigned soft34_width=soft34_contact?
+        (unsigned)read_number(getenv("PERPOMPA_SOFT34_WIDTH_MS"),500u):0;
+    const uint16_t soft34_stable=soft34_contact?
+        (uint16_t)read_number(getenv("PERPOMPA_SOFT34_STABLE_ADDR"),2047u):0;
+    const uint16_t soft34_overflow=soft34_contact?
+        (uint16_t)read_number(getenv("PERPOMPA_SOFT34_OVERFLOW_ADDR"),2047u):0;
+    const uint32_t soft34_lcd=soft34_contact?
+        (uint32_t)read_number(getenv("PERPOMPA_SOFT34_LCD_PC"),32767u):0;
+    const uint32_t soft34_stop=soft34_contact?
+        (uint32_t)read_number(getenv("PERPOMPA_SOFT34_STOP_PC"),32767u):0;
+    const uint32_t soft34_timeout=soft34_contact?
+        (uint32_t)read_number(getenv("PERPOMPA_SOFT34_TIMEOUT_PC"),32767u):0;
+    const unsigned soft34_fault_limit=soft34_contact&&getenv("PERPOMPA_SOFT34_FAULT_LIMIT")?
+        (unsigned)read_number(getenv("PERPOMPA_SOFT34_FAULT_LIMIT"),9u):9u;
+    if(soft34_contact&&(!soft34_start||soft34_count<4u||soft34_count>8u||
+        soft34_width<5u||soft34_width>=soft34_period||
+        soft34_start+(soft34_count-1u)*soft34_period+soft34_width>=6500u||
+        !soft34_stable||!soft34_overflow||!soft34_lcd||!soft34_stop||
+        !soft34_timeout||soft33_contact))return 2;
     /* SOFT-32 adds opt-in instruction-level faults to the *pin-driven*
      * SOFT-31 operator path. Legacy/historical modes remain untouched. */
     const int soft32_fault=soft31&&getenv("PERPOMPA_SOFT32_TWI_FAULT")!=NULL;
@@ -604,6 +634,12 @@ int main(int argc, char **argv) {
     avr_cycle_count_t soft33_first_pending_cycle=0;
     int soft33_stop_active=0;
     unsigned soft33_stalls=0,soft33_timeouts=0;
+    unsigned soft34_low=0,soft34_high=0,soft34_qualified=0;
+    unsigned soft34_max_pending=0,soft34_overflow_seen=0,soft34_started_seen=0;
+    unsigned long soft34_lcd_entries=0;
+    unsigned soft34_stalls=0,soft34_timeouts=0;
+    int soft34_stop_active=0;
+    uint8_t soft34_last_stable=1u;
 
     for (; step < limit && avr->state == cpu_Running; step++) {
         if (soft08) {
@@ -637,6 +673,47 @@ int main(int argc, char **argv) {
                         soft31_ext.value|=0x20u;
                         if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft31_ext))return 2;
                         avr_raise_irq(soft31_d5,1);soft33_high=1;
+                    }
+                    if(soft34_contact){
+                        const unsigned next_low=soft34_start+soft34_low*soft34_period;
+                        if(soft34_low<soft34_count&&soft34_low==soft34_high&&
+                           elapsed>=(avr_cycle_count_t)next_low*clock/1000u){
+                            soft31_ext.value&=(uint8_t)~0x20u;
+                            if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft31_ext))return 2;
+                            avr_raise_irq(soft31_d5,0);soft34_low++;
+                        }
+                        const unsigned next_high=soft34_start+
+                            soft34_high*soft34_period+soft34_width;
+                        if(soft34_high<soft34_low&&elapsed>=
+                           (avr_cycle_count_t)next_high*clock/1000u){
+                            soft31_ext.value|=0x20u;
+                            if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft31_ext))return 2;
+                            avr_raise_irq(soft31_d5,1);soft34_high++;
+                        }
+                        if(elapsed>=(avr_cycle_count_t)soft34_start*clock/1000u){
+                            const uint8_t stable=avr->data[soft34_stable];
+                            if(stable!=soft34_last_stable){
+                                if(stable==0u)soft34_qualified++;
+                                soft34_last_stable=stable;
+                            }
+                            if(avr->data[soft31_pending]>soft34_max_pending)
+                                soft34_max_pending=avr->data[soft31_pending];
+                            if(avr->data[soft34_overflow])soft34_overflow_seen=1;
+                            if(avr->data[soft31_started])soft34_started_seen=1;
+                            if(avr->pc==soft34_lcd)soft34_lcd_entries++;
+                            const avr_cycle_count_t end=(avr_cycle_count_t)(
+                                soft34_start+(soft34_count-1u)*soft34_period+
+                                soft34_width+100u)*clock/1000u;
+                            if(elapsed<end){
+                                if(soft34_stop_active&&avr->pc==soft34_timeout){
+                                    soft34_stop_active=0;soft34_timeouts++;
+                                }else if(!soft34_stop_active&&soft34_stalls<soft34_fault_limit&&
+                                         avr->pc==soft34_stop+0x2au){
+                                    soft34_stop_active=1;soft34_stalls++;
+                                }
+                                if(soft34_stop_active)avr->data[0xbcu]|=0x10u;
+                            }
+                        }
                     }
                     if(!soft31_pre_sample&&elapsed>=
                        (avr_cycle_count_t)(soft31_slow?2700u:1180u)*clock/1000u){
@@ -1283,6 +1360,15 @@ int main(int argc, char **argv) {
                     soft33_epoch_seen,avr->data[soft31_started],
                     read_u16(avr,soft31_table+10u*20u+4u),
                     avr->data[soft31_pending]);
+                if(soft34_contact)printf(
+                    "SOFT34_PIN_RESULT low=%u high=%u qualified_low=%u "
+                    "max_pending=%u overflow_seen=%u overflow_final=%u "
+                    "started_seen=%u pending_final=%u lcd_entries=%lu "
+                    "stalls=%u timeouts=%u\n",
+                    soft34_low,soft34_high,soft34_qualified,soft34_max_pending,
+                    soft34_overflow_seen,avr->data[soft34_overflow],
+                    soft34_started_seen,avr->data[soft31_pending],
+                    soft34_lcd_entries,soft34_stalls,soft34_timeouts);
             }
             printf("SOFT08_RESULT events_completed=%d events_total=%d menu=%u in_menu=%u in_action=%u boot=%u slot_a_commit=%u slot_b_commit=%u eeprom_changed=%lu instructions=%lu cycles=%llu\n",
               soft08_event_index+1,event_count,read_u16(avr,menu_addr),avr->data[in_menu_addr],avr->data[in_action_addr],avr->data[boot_addr],ee_after[109],ee_after[141],different,step,(unsigned long long)avr->cycle);

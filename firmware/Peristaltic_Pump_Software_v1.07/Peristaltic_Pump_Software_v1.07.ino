@@ -764,7 +764,7 @@ bool hwMotorAllowed(){
 
 void remote_start(){
   // Keep menu edits and the Save/USB actions under local control.
-  if (in_menu || in_action || hwUiActive) return;
+  if (in_menu || in_action || hwUiActive || menu_number_1 != 0) return;
   if (migrationBoot!=p004_migration_candidate::kNewReady ||
        menu[6].value < 0 || menu[6].value > 2 ||
       !hwSetup.permit(static_cast<perpompa_hw::StartPath>(perpompa_hw::kRemoteDose+menu[6].value),false))

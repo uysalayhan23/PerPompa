@@ -413,6 +413,37 @@ int main(int argc, char** argv) {
     tick();
     check(hostStepRises == 1 && rng_running,
           "Pulse release during repaint still permits a legitimate STEP");
+  } else if (test == "remote_menu_selection_guard") {
+    boot(true, true, false, true, false);
+    check(menu[10].value == REMOTE_PULSE && remote_armed,
+          "Pulse mode and HIGH-arm precondition");
+    menu_number_1 = 10; // Remote selected; edit mode has already ended.
+    in_menu = false;
+    for(int i=0;i<5;i++){
+      hostPins[5] = LOW;
+      tick(40);tick();
+      check(!remote_started && !in_action && !rng_running &&
+            menu_number_1 == 10 && hostStepRises == 0,
+            "fresh D5 ISR LOW must not hijack Remote selection before Save");
+      hostPins[5] = HIGH;
+      tick(40);tick();
+    }
+    menu_number_1 = 8; // Save selection is an ACTION, not in_menu edit.
+    hostPins[5] = LOW;
+    tick(40);tick();
+    check(!remote_started && !in_action && menu_number_1 == 8 &&
+          hostStepRises == 0 && hostPins[7] == LOW,
+          "D5 cannot steal the Save selection even with in_menu false");
+    hostPins[5] = HIGH;
+    tick(40);tick();
+    menu_number_1 = 0;
+    hostPins[5] = LOW;
+    tick(40);tick();
+    check(remote_started && in_action && menu_number_1 == 0,
+          "a new qualified D5 contact may START only on the main screen");
+    tick();
+    check(hostStepRises == 1 && rng_running,
+          "legitimate main-screen Pulse preserves motor behavior");
   } else if (test == "remote_pulse_lcd_close" || test == "remote_pulse_lcd_bounce" ||
              test == "remote_pulse_lcd_overflow") {
     boot(true, true, false, true, false);

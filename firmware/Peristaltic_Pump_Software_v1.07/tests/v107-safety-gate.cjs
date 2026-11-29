@@ -11,7 +11,7 @@ const target = path.resolve(__dirname, '..');
 const sketchFile = path.join(target, 'Peristaltic_Pump_Software_v1.07.ino');
 const bytes = fs.readFileSync(sketchFile);
 const sha = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-const sourceSha = 'e2a41352093d7b8e15a2db1c83f8cbdd511be16a';
+const sourceSha = '1ca53e176c34234ddb422caa1ba367ef6bedebe6';
 if (sha !== sourceSha) {
   console.error('SOURCE_CHANGED: v1.07 source SHA gate BLOCKED', sha);
   process.exit(2);
@@ -31,6 +31,7 @@ const cases = [
   'usb_budget_whitespace',
   'usb_irq_window_race', 'usb_timeout',
   'remote_boot_low', 'remote_hold_lcd_release', 'remote_pulse_lcd_release',
+  'remote_menu_selection_guard',
   'remote_pulse_lcd_close', 'remote_pulse_lcd_bounce', 'remote_pulse_lcd_overflow',
   'remote_hold_to_pulse_no_replay', 'remote_pulse_to_hold_high_stop',
   'remote_pulse_boot_low_irq', 'remote_pulse_overflow_rearm',
@@ -39,6 +40,12 @@ const cases = [
   'remote_dose_hold_latch', 'remote_dose_hw_inhibit', 'dose_finish'
 ];
 const mutations = [
+  {
+    name: 'REMOTE_MENU_SELECTION_GUARD_REMOVED',
+    before: 'if (in_menu || in_action || hwUiActive || menu_number_1 != 0) return;',
+    after: 'if (in_menu || in_action || hwUiActive) return;',
+    caughtBy: 'remote_menu_selection_guard'
+  },
   {
     name: 'MODE_CHANGE_REPLAYS_STALE_HOLD_EDGE',
     before: 'remote_pulse_irq_pending = 0;\n      remote_pulse_irq_overflow = false;\n      remote_stable_state = remote_pulse_irq_stable;',
