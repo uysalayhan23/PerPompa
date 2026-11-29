@@ -380,6 +380,27 @@ int main(int argc, char **argv) {
         (!strcmp(soft31_name,"hold_to_pulse_fresh")||
          !strcmp(soft31_name,"pulse_to_hold_contact"));
     const int soft31_slow=soft31&&getenv("PERPOMPA_SOFT31_SLOW")!=NULL;
+    /* SOFT-32 adds opt-in instruction-level faults to the *pin-driven*
+     * SOFT-31 operator path. Legacy/historical modes remain untouched. */
+    const int soft32_fault=soft31&&getenv("PERPOMPA_SOFT32_TWI_FAULT")!=NULL;
+    const int soft32_wrap=soft31&&getenv("PERPOMPA_SOFT32_TIMER0_WRAP")!=NULL;
+    const char *soft32_millis_text=getenv("PERPOMPA_SOFT32_MILLIS_ADDR");
+    const char *soft32_val_text=getenv("PERPOMPA_SOFT32_TWI_VAL_ADDR");
+    const char *soft32_cache_text=getenv("PERPOMPA_SOFT32_TWI_CACHE_ADDR");
+    const char *soft32_stop_text=getenv("PERPOMPA_SOFT32_TWI_STOP_PC");
+    const char *soft32_timeout_text=getenv("PERPOMPA_SOFT32_TWI_TIMEOUT_PC");
+    const uint16_t soft32_millis=soft32_wrap&&soft32_millis_text?
+        (uint16_t)read_number(soft32_millis_text,2043u):0;
+    const uint16_t soft32_val=soft32_fault&&soft32_val_text?
+        (uint16_t)read_number(soft32_val_text,2047u):0;
+    const uint16_t soft32_cache=soft32_fault&&soft32_cache_text?
+        (uint16_t)read_number(soft32_cache_text,2047u):0;
+    const uint32_t soft32_stop=soft32_fault&&soft32_stop_text?
+        (uint32_t)read_number(soft32_stop_text,32767u):0;
+    const uint32_t soft32_timeout=soft32_fault&&soft32_timeout_text?
+        (uint32_t)read_number(soft32_timeout_text,32767u):0;
+    if((soft32_wrap&&!soft32_millis)||
+       (soft32_fault&&(!soft32_val||!soft32_cache||!soft32_stop||!soft32_timeout)))return 2;
     if(soft31&&(!soft31_name||!soft31_pending||!soft31_started||!soft31_rng||
         !soft31_mode||!soft31_table||(strcmp(soft31_name,"hold_to_pulse_idle")&&
         strcmp(soft31_name,"hold_to_pulse_fresh")&&
@@ -551,6 +572,12 @@ int main(int argc, char **argv) {
     unsigned soft31_mode_change_in_menu=0,soft31_uart_sent=0;
     unsigned long soft31_steps=0;
     int soft31_old_step=0;
+    int soft32_wrap_done=0,soft32_rollover_seen=0;
+    int soft32_fault_refresh=0,soft32_fault_active=0,soft32_fault_in_menu=0;
+    int soft32_fault_timeout_hit=0,soft32_replay_seen=0;
+    unsigned long soft32_fault_wait_hits=0,soft32_mode_pending_max=0;
+    unsigned long soft32_mode_pending_at_change=0;
+    avr_cycle_count_t soft32_fault_start=0,soft32_fault_end=0;
 
     for (; step < limit && avr->state == cpu_Running; step++) {
         if (soft08) {
@@ -584,6 +611,42 @@ int main(int argc, char **argv) {
                        read_u16(avr,soft31_table+10u*20u+4u)!=soft31_pre_mode){
                         soft31_mode_changed=1;
                         soft31_mode_change_in_menu=avr->data[in_menu_addr];
+                        soft32_mode_pending_at_change=avr->data[soft31_pending];
+                    }
+                    if(soft32_wrap&&!soft32_wrap_done&&elapsed>=
+                        (avr_cycle_count_t)(soft31_slow?2850u:1200u)*clock/1000u){
+                        /* Cross UINT32_MAX during real Remote Edit/Save. */
+                        write_u32(avr,soft32_millis,UINT32_MAX-180u);
+                        soft32_wrap_done=1;
+                    }
+                    if(soft32_wrap_done&&!soft32_rollover_seen&&
+                       read_u32(avr,soft32_millis)<180u)
+                        soft32_rollover_seen=1;
+                    if(soft32_fault&&soft31_mode_changed&&!soft32_fault_refresh){
+                        avr->data[soft32_cache]=0;
+                        avr->data[soft32_val]=1;
+                        soft32_fault_refresh=1;
+                        soft32_fault_in_menu=avr->data[in_menu_addr];
+                    }
+                    if(soft32_fault_refresh&&!soft32_fault_timeout_hit){
+                        if(avr->pc==soft32_timeout){
+                            soft32_fault_timeout_hit=1;
+                            soft32_fault_end=avr->cycle;
+                            soft32_fault_active=0;
+                        }else if(avr->pc==soft32_stop+0x2au){
+                            soft32_fault_wait_hits++;
+                            if(!soft32_fault_active){
+                                soft32_fault_active=1;
+                                soft32_fault_start=avr->cycle;
+                            }
+                        }
+                        if(soft32_fault_active)avr->data[0xbcu]|=0x10u;
+                    }
+                    if(soft31_mode_changed){
+                        if(avr->data[soft31_pending]>soft32_mode_pending_max)
+                            soft32_mode_pending_max=avr->data[soft31_pending];
+                        if(avr->data[soft31_started]&&avr->data[in_menu_addr])
+                            soft32_replay_seen=1;
                     }
                     if(read_u16(avr,menu_addr)==8&&avr->data[in_action_addr])
                         soft31_save_seen=1;
@@ -1117,6 +1180,22 @@ int main(int argc, char **argv) {
                     avr->data[soft31_pending],avr->data[soft31_started],
                     avr->data[soft31_rng],soft31_steps,soft31_uart_sent,
                     observed[2],observed[0],observed[4],different,min_heap_gap);
+                if(soft32_fault||soft32_wrap)printf(
+                    "SOFT32_MENU_FAULT_RESULT wrap=%d rollover_seen=%d millis=%lu "
+                    "fault_in_menu=%d fault_refresh=%d "
+                    "fault_wait=%lu fault_timeout=%d fault_duration_us=%llu "
+                    "pending_at_change=%lu pending_max=%lu replay=%d "
+                    "mode_seen=%u saved_mode=%u\n",
+                    soft32_wrap_done,soft32_rollover_seen,
+                    (unsigned long)(soft32_millis?
+                        read_u32(avr,soft32_millis):0u),
+                    soft32_fault_in_menu,soft32_fault_refresh,soft32_fault_wait_hits,
+                    soft32_fault_timeout_hit,
+                    soft32_fault_start?(unsigned long long)((soft32_fault_end-
+                        soft32_fault_start)*1000000u/clock):0ull,
+                    soft32_mode_pending_at_change,soft32_mode_pending_max,
+                    soft32_replay_seen,avr->data[soft31_mode],
+                    read_u16(avr,soft31_table+10u*20u+4u));
             }
             printf("SOFT08_RESULT events_completed=%d events_total=%d menu=%u in_menu=%u in_action=%u boot=%u slot_a_commit=%u slot_b_commit=%u eeprom_changed=%lu instructions=%lu cycles=%llu\n",
               soft08_event_index+1,event_count,read_u16(avr,menu_addr),avr->data[in_menu_addr],avr->data[in_action_addr],avr->data[boot_addr],ee_after[109],ee_after[141],different,step,(unsigned long long)avr->cycle);
