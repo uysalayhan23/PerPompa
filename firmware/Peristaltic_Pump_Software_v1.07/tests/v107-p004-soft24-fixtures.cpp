@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -32,10 +33,12 @@ struct Eeprom {
   void resetTrace(){writes.clear();cutAt=-1;}
 };
 static void require(bool okay,const char *why){if(!okay)throw std::runtime_error(why);}
+static bool soft28Pulse=false; // Opt-in fixture variant; SOFT-24 baseline stays identical.
 static void values(int cal,int out[perpompa_p004::kItems]){
   const int defaults[perpompa_p004::kItems]={0,100,0,100,0,0,1,1000,0,0,0};
   for(unsigned i=0;i<perpompa_p004::kItems;i++)out[i]=defaults[i];
   out[7]=cal;
+  if(soft28Pulse)out[10]=1; // Remote Pulse, source-encoded in EEPROM CRC.
 }
 static void save(Eeprom &ee,int cal,bool review){
   int v[perpompa_p004::kItems];values(cal,v);
@@ -123,7 +126,9 @@ static void stageCases(const std::string &folder,unsigned hz,unsigned stage){
 }
 int main(int argc,char **argv){
   try{
-    require(argc==2,"USAGE: fixtures OUTPUT_DIR");
+    require(argc==2 || (argc==3 && std::strcmp(argv[2],"--soft28-pulse")==0),
+       "USAGE: fixtures OUTPUT_DIR [--soft28-pulse]");
+    soft28Pulse=(argc==3);
     const std::string folder=argv[1];
     for(unsigned hz:{16000000u,8000000u}){
       for(unsigned stage=0;stage<3;stage++)stageCases(folder,hz,stage);
@@ -139,7 +144,8 @@ int main(int argc,char **argv){
       count++;
     }
     require(count==38,"FIXTURE_COUNT_CHANGED");
-    std::printf("SOFT24_SOURCE_FIXTURES=%u/38 MODEL_PASS PHYSICAL_POWER_CUT=NOT_RUN\n",count);
+    std::printf("%s=%u/38 MODEL_PASS PHYSICAL_POWER_CUT=NOT_RUN\n",
+        soft28Pulse?"SOFT28_PULSE_SOURCE_FIXTURES":"SOFT24_SOURCE_FIXTURES",count);
     return 0;
   }catch(const std::exception &e){
     std::fprintf(stderr,"SOFT24_FIXTURES=FAIL %s\n",e.what());return 2;
