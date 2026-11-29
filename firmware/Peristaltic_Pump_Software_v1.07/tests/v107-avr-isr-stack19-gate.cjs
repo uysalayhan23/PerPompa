@@ -9,7 +9,7 @@ const cp=require('node:child_process');
 const crypto=require('node:crypto');
 const active=path.resolve(__dirname,'..');
 const frozen=path.resolve(active,'..','Peristaltic_Pump_Software_v1.06');
-const source='672d765a13068990efdd24f160602e41d6deea8f';
+const source='372c01899bf567156167d87fb492be80c7c9bbaf';
 const frozenSource='957f963c1d4f59a04f18a896e9f6c92890061a49';
 const simSha='13d4ed32433ad7a37bb757b7e0f7dbb5373396c0';
 const headers={
@@ -21,10 +21,10 @@ const headers={
  'v2-parser.h':'1933e7f86d9fc8a4aff4d6c2ac6e2e5714ceafe8'
 };
 const profiles=[
- {tag:'16MHz',hz:16000000,len:27238,
-  flash:'c2d82b8a32bba640ed7461d1499d324017164cdb0ad2abc13f15206e7bf13f9f'},
- {tag:'8MHz',hz:8000000,len:27234,
-  flash:'03f2ba6272825eb9b2b1c0aa86be279b9cbfb0a254c7e0e2c740249fb7b026ab'}
+ {tag:'16MHz',hz:16000000,len:27260,
+  flash:'69808c2562bb3e932bf8e7653918e05aa5aa7bbae7bffc728bd0a377442baac9'},
+ {tag:'8MHz',hz:8000000,len:27256,
+  flash:'d1ca2eeef9a08f3359bbeca10b3fb00414373d43c691b4cccadc9089670be29f'}
 ];
 function check(b,s){if(!b)throw Error(s);}
 function blob(p){const b=fs.readFileSync(p);

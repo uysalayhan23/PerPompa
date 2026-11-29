@@ -11,7 +11,7 @@ const cp=require('node:child_process');
 const active=path.resolve(__dirname,'..');
 const frozen=path.resolve(active,'..','Peristaltic_Pump_Software_v1.06');
 const simSha='13d4ed32433ad7a37bb757b7e0f7dbb5373396c0';
-const sourceSha='672d765a13068990efdd24f160602e41d6deea8f';
+const sourceSha='372c01899bf567156167d87fb492be80c7c9bbaf';
 const frozenSha='957f963c1d4f59a04f18a896e9f6c92890061a49';
 const headers={
  'hw-setup-profile.h':'4e4bcc7e13730917c436137edd3ce56d6c09d09e',
@@ -22,12 +22,10 @@ const headers={
  'v2-parser.h':'1933e7f86d9fc8a4aff4d6c2ac6e2e5714ceafe8'
 };
 const profiles=[
- {hz:16000000,name:'16MHz',size:27238,
-  official:'c2d82b8a32bba640ed7461d1499d324017164cdb0ad2abc13f15206e7bf13f9f',
-  secondary:'234118802c851789ff5c55e27232458bf10521931f9f6fe24b475b34ad8a2452'},
- {hz:8000000,name:'8MHz',size:27234,
-  official:'03f2ba6272825eb9b2b1c0aa86be279b9cbfb0a254c7e0e2c740249fb7b026ab',
-  secondary:'995c9da5c8a6f97f29169c413bd8c55cb6083634fe27c20610ebe93f81779992'}
+ {hz:16000000,name:'16MHz',size:27260,
+  official:'69808c2562bb3e932bf8e7653918e05aa5aa7bbae7bffc728bd0a377442baac9'},
+ {hz:8000000,name:'8MHz',size:27256,
+  official:'d1ca2eeef9a08f3359bbeca10b3fb00414373d43c691b4cccadc9089670be29f'}
 ];
 function check(test,label){if(!test)throw Error(label);}
 function blob(file){const b=fs.readFileSync(file);
@@ -128,10 +126,9 @@ try{
   const bin=path.join(temp,`${p.name}.bin`);
   run(copyExe,['-O','binary','-j','.text','-j','.data',elf,bin]);
   const digest=sha256(bin);
-  check(fs.statSync(bin).size===p.size&&
-   (digest===p.official||digest===p.secondary),
+  check(fs.statSync(bin).size===p.size&&digest===p.official,
    `UNRECOGNIZED_AVR_FLASH ${p.name} ${digest}`);
-  const compiler=digest===p.official?'OFFICIAL_PINNED':'SECONDARY_GCC73';
+  const compiler='OFFICIAL_PINNED';
   compilerClasses.push(compiler);
   const nm=run(nmExe,['-S','--defined-only',elf]);
   const menu=nm.split(/\r?\n/).find(s=>/\s+menu$/.test(s));

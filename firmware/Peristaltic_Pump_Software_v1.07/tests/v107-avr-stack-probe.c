@@ -149,7 +149,8 @@ int main(int argc, char **argv) {
     int soft09 = argc == 20;
     /* SOFT-24/25 use source-generated synthetic EEPROM interruption images;
      * neither mode models real power cuts, contact bounce or EEPE busy time. */
-    int soft25 = argc == 19 && !strcmp(argv[11],"--soft25-remote");
+    int soft26 = argc == 19 && !strcmp(argv[11],"--soft26-stop");
+    int soft25 = argc == 19 && (!strcmp(argv[11],"--soft25-remote")||soft26);
     int soft24 = argc == 19 && (!strcmp(argv[11],"--soft24-reboot")||soft25);
     int soft22 = argc == 19 && !strcmp(argv[11],"--soft22-boundary");
     int soft21 = argc == 19 && (!strcmp(argv[11],"--soft21-boundary") || soft22);
@@ -288,6 +289,14 @@ int main(int argc, char **argv) {
     const uint16_t soft25_stable_addr=soft25&&soft25_stable_text?
         (uint16_t)read_number(soft25_stable_text,2047u):0;
     if(soft25&&(!soft25_started_addr||!soft25_stable_addr))return 2;
+    const char *soft26_stop_text=getenv("PERPOMPA_SOFT26_STOP_MS");
+    const unsigned soft26_stop_ms=soft26&&soft26_stop_text?
+        (unsigned)read_number(soft26_stop_text,650):0;
+    const int soft26_wrap=soft26&&getenv("PERPOMPA_SOFT26_WRAP")!=NULL;
+    const char *soft26_millis_text=getenv("PERPOMPA_SOFT26_MILLIS_ADDR");
+    const uint16_t soft26_millis_addr=soft26&&soft26_millis_text?
+        (uint16_t)read_number(soft26_millis_text,2043u):0;
+    if(soft26&&(!soft26_stop_ms||soft26_stop_ms<=200||!soft26_millis_addr))return 2;
 
     /* One fresh encoder detent after Save exits, then Clicked to open USB.
      * This makes pre-entry UART replay observable in actual compiled firmware. */
@@ -387,6 +396,17 @@ int main(int argc, char **argv) {
     unsigned long soft25_steps[8]={0};
     uint8_t soft25_armed[8]={0},soft25_started[8]={0},soft25_action[8]={0};
     uint8_t soft25_rng[8]={0},soft25_stable[8]={0};
+    int soft26_high_sent=0,soft26_low_sent=0,soft26_stop_sent=0;
+    int soft26_clock_preset=0;
+    avr_cycle_count_t soft26_first_start=0,soft26_first_step=0;
+    avr_cycle_count_t soft26_release_cycle=0,soft26_stopped_cycle=0;
+    avr_cycle_count_t soft26_last_post_release_step_cycle=0;
+    unsigned soft26_start_events=0,soft26_stop_events=0;
+    int soft26_old_started=0;
+    unsigned long soft26_step_at_release=0,soft26_step_at_stop=0;
+    unsigned long soft26_twi_at_release=0,soft26_twi_at_stop=0;
+    int soft26_action_at_release=0,soft26_started_at_release=0;
+    uint32_t soft26_millis_at_release=0,soft26_millis_at_stop=0;
     unsigned soft20_rx_at_eepe=0,soft20_timer_at_eepe=0;
     struct Soft23EepEvent {uint16_t addr;uint8_t byte;avr_cycle_count_t cycle;};
     struct Soft23EepEvent soft23_eep[64];
@@ -409,7 +429,53 @@ int main(int argc, char **argv) {
                 printf("SOFT08_START cycle=%llu menu=%u boot=%u\n",(unsigned long long)soft08_start,read_u16(avr,menu_addr),avr->data[boot_addr]);
             }
             if(soft08_start) {
-                if(soft25){
+                if(soft26){
+                    const avr_cycle_count_t elapsed=avr->cycle-soft08_start;
+                    if(!soft26_clock_preset){
+                        if(soft26_wrap)write_u32(avr,soft26_millis_addr,
+                            UINT32_MAX-soft26_stop_ms+5u);
+                        soft26_clock_preset=1;
+                    }
+                    if(!soft26_high_sent&&elapsed>=(avr_cycle_count_t)100*clock/1000){
+                        soft25_ext.value|=0x20u;
+                        if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft25_ext))return 2;
+                        avr_raise_irq(soft25_d5,1);soft26_high_sent=1;
+                    }
+                    if(!soft26_low_sent&&elapsed>=(avr_cycle_count_t)200*clock/1000){
+                        soft25_ext.value&=(uint8_t)~0x20u;
+                        if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft25_ext))return 2;
+                        avr_raise_irq(soft25_d5,0);soft26_low_sent=1;
+                    }
+                    if(!soft26_stop_sent&&elapsed>=
+                        (avr_cycle_count_t)soft26_stop_ms*clock/1000){
+                        soft25_ext.value|=0x20u;
+                        if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft25_ext))return 2;
+                        avr_raise_irq(soft25_d5,1);soft26_stop_sent=1;
+                        soft26_release_cycle=avr->cycle;
+                        soft26_step_at_release=soft24_step_rises;
+                        soft26_twi_at_release=observed[4];
+                        soft26_action_at_release=avr->data[in_action_addr];
+                        soft26_started_at_release=avr->data[soft25_started_addr];
+                        soft26_millis_at_release=read_u32(avr,soft26_millis_addr);
+                    }
+                    if(!soft26_first_start&&avr->data[soft25_started_addr])
+                        soft26_first_start=avr->cycle;
+                    const int started=avr->data[soft25_started_addr]!=0;
+                    if(started&&!soft26_old_started)soft26_start_events++;
+                    if(!started&&soft26_old_started)soft26_stop_events++;
+                    soft26_old_started=started;
+                    if(soft26_stop_sent&&!soft26_stopped_cycle&&
+                        avr->data[soft25_stable_addr]&&
+                        !avr->data[soft25_started_addr]&&
+                        !avr->data[in_action_addr]&&
+                        !avr->data[soft24_rng_addr]&&
+                        (avr->data[0x2b]&(1u<<7))==0){
+                        soft26_stopped_cycle=avr->cycle;
+                        soft26_step_at_stop=soft24_step_rises;
+                        soft26_twi_at_stop=observed[4];
+                        soft26_millis_at_stop=read_u32(avr,soft26_millis_addr);
+                    }
+                } else if(soft25){
                     const avr_cycle_count_t elapsed=avr->cycle-soft08_start;
                     while(soft25_next_event<7&&elapsed>=
                         (avr_cycle_count_t)soft25_events_ms[soft25_next_event]*clock/1000){
@@ -521,7 +587,7 @@ int main(int argc, char **argv) {
                     }
                     if(elapsed>=(avr_cycle_count_t)6000*clock/1000u)break;
                 } else if(soft24){
-                    if(avr->cycle>=soft08_start+(avr_cycle_count_t)(soft25?800:100)*clock/1000)break;
+                    if(avr->cycle>=soft08_start+(avr_cycle_count_t)(soft26?900:soft25?800:100)*clock/1000)break;
                 } else if(avr->cycle >= soft08_start+(avr_cycle_count_t)4400*clock/1000)break;
             }
         }
@@ -557,7 +623,13 @@ int main(int argc, char **argv) {
         }
         if(soft24){
             const int step_high=(avr->data[0x2b]&(1u<<7))!=0;
-            if(step_high&&!soft24_old_step)soft24_step_rises++;
+            if(step_high&&!soft24_old_step){
+                soft24_step_rises++;
+                if(soft26&&soft26_stop_sent)
+                    soft26_last_post_release_step_cycle=avr->cycle;
+            }
+            if(soft26&&!soft26_first_step&&step_high&&!soft24_old_step)
+                soft26_first_step=avr->cycle;
             soft24_old_step=step_high;
         }
         for (unsigned i = 0; i < 5; i++) if (avr->pc == vector_pc[i]) observed[i]++;
@@ -633,6 +705,30 @@ int main(int argc, char **argv) {
             FILE *reboot_record=fopen(argv[18],"wb");
             if(!reboot_record || fwrite(ee_after,1,1024,reboot_record)!=1024 ||
                fclose(reboot_record))return 2;
+            if(soft26){
+                printf("SOFT26_STOP_RESULT ready=%u boot=%u cal=%u stop_ms=%u wrap=%d clock_preset=%d high=%d low=%d released=%d armed=%u start_events=%u stop_events=%u start_cycle=%llu first_step_cycle=%llu release_cycle=%llu stopped_cycle=%llu last_post_release_step=%llu step_release=%lu step_stopped=%lu step_final=%lu twi_release=%lu twi_stopped=%lu action_release=%d started_release=%d millis_release=%u millis_stopped=%u rng_final=%u started_final=%u action_final=%u stable_final=%u step_high=%u usb=%u eeprom_changed=%lu timer1=%lu\n",
+                    avr->data[lcd_ready_address],avr->data[boot_addr],
+                    read_u16(avr,menu_addr+7u*20u+4u),soft26_stop_ms,
+                    soft26_wrap,soft26_clock_preset,soft26_high_sent,
+                    soft26_low_sent,soft26_stop_sent,
+                    avr->data[soft24_remote_addr],
+                    soft26_start_events,soft26_stop_events,
+                    (unsigned long long)soft26_first_start,
+                    (unsigned long long)soft26_first_step,
+                    (unsigned long long)soft26_release_cycle,
+                    (unsigned long long)soft26_stopped_cycle,
+                    (unsigned long long)soft26_last_post_release_step_cycle,
+                    soft26_step_at_release,soft26_step_at_stop,
+                    soft24_step_rises,soft26_twi_at_release,
+                    soft26_twi_at_stop,soft26_action_at_release,
+                    soft26_started_at_release,soft26_millis_at_release,
+                    soft26_millis_at_stop,avr->data[soft24_rng_addr],
+                    avr->data[soft25_started_addr],avr->data[in_action_addr],
+                    avr->data[soft25_stable_addr],
+                    (unsigned)((avr->data[0x2b]&(1u<<7))!=0),
+                    avr->data[soft24_usb_addr],different,observed[0]);
+                avr_terminate(avr);return 0;
+            }
             if(soft25){
                 printf("SOFT25_REMOTE_RESULT ready=%u boot=%u cal=%u checks=%u events=%u eeprom_changed=%lu timer1=%lu step_high=%u usb=%u",
                     avr->data[lcd_ready_address],avr->data[boot_addr],

@@ -738,6 +738,12 @@ void remote_start(){
   menu_number_1 = 0;
   menu_number_2 = 1;
   update_lcd();
+  // A Hold contact may have been released while the LCD repaint blocked us.
+  // Do not arm a fresh motor START after D5 has already returned HIGH.
+  if (menu[10].value == REMOTE_HOLD && digitalRead(REMOTE_PIN) != LOW){
+    hwForceIdle();
+    return;
+  }
   in_action = true;
   step_counter = 0;
   remote_started = true;

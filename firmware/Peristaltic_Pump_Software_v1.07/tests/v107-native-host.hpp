@@ -20,6 +20,7 @@ unsigned long hostUs = 0;
 int hostPins[32] = {};
 int hostStepRises = 0;
 bool hostLcdBeginOk = true;
+bool hostReleaseD5DuringLcdPrint = false; // QA-only contact edge inside blocking repaint.
 
 unsigned long millis() { return hostMs; }
 void delay(unsigned long ms) { hostMs += ms; }
@@ -37,8 +38,20 @@ public:
   void blink() {}
   void noBlink() {}
   void setCursor(int, int) {}
-  size_t print(const char* s) { return strlen(s); }
-  size_t write(char) { return 1; }
+  size_t print(const char* s) {
+    if(hostReleaseD5DuringLcdPrint){
+      hostPins[5] = HIGH;
+      hostReleaseD5DuringLcdPrint = false;
+    }
+    return strlen(s);
+  }
+  size_t write(char) {
+    if(hostReleaseD5DuringLcdPrint){
+      hostPins[5] = HIGH;
+      hostReleaseD5DuringLcdPrint = false;
+    }
+    return 1;
+  }
   size_t write(unsigned char) { return 1; }
 };
 

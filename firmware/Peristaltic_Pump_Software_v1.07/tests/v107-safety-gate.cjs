@@ -11,7 +11,7 @@ const target = path.resolve(__dirname, '..');
 const sketchFile = path.join(target, 'Peristaltic_Pump_Software_v1.07.ino');
 const bytes = fs.readFileSync(sketchFile);
 const sha = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-const sourceSha = '672d765a13068990efdd24f160602e41d6deea8f';
+const sourceSha = '372c01899bf567156167d87fb492be80c7c9bbaf';
 if (sha !== sourceSha) {
   console.error('SOURCE_CHANGED: v1.07 source SHA gate BLOCKED', sha);
   process.exit(2);
@@ -30,11 +30,24 @@ const cases = [
   'usb_budget_33', 'usb_budget_63', 'usb_budget_stop_order', 'usb_budget_fresh',
   'usb_budget_whitespace',
   'usb_irq_window_race', 'usb_timeout',
-  'remote_boot_low', 'remote_pulse_stop', 'remote_debounce',
+  'remote_boot_low', 'remote_hold_lcd_release', 'remote_pulse_lcd_release',
+  'remote_pulse_stop', 'remote_debounce',
   'remote_hold_stress', 'usb_sequence_stress', 'remote_stale_click',
   'remote_dose_hold_latch', 'remote_dose_hw_inhibit', 'dose_finish'
 ];
 const mutations = [
+  {
+    name: 'HOLD_LCD_RELEASE_POST_START_GUARD_REMOVED',
+    before: 'if (menu[10].value == REMOTE_HOLD && digitalRead(REMOTE_PIN) != LOW){',
+    after: 'if (false && menu[10].value == REMOTE_HOLD && digitalRead(REMOTE_PIN) != LOW){',
+    caughtBy: 'remote_hold_lcd_release'
+  },
+  {
+    name: 'PULSE_WRONGLY_INHIBITED_ON_LCD_RELEASE',
+    before: 'if (menu[10].value == REMOTE_HOLD && digitalRead(REMOTE_PIN) != LOW){',
+    after: 'if (digitalRead(REMOTE_PIN) != LOW){',
+    caughtBy: 'remote_pulse_lcd_release'
+  },
   {
     name: 'USB_ENTRY_MILLIS_WRAP_BROKEN',
     before: '(uint32_t)(millis()-usbEntryGuardStartMs)>=5UL',

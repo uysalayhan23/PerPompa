@@ -19,6 +19,7 @@ void boot(bool migrated, bool hwReady, bool bootLow = false, bool lcdWorks = tru
   hostUs = 0;
   hostStepRises = 0;
   hostLcdBeginOk = lcdWorks;
+  hostReleaseD5DuringLcdPrint = false;
   Serial.inject("");
   if (migrated) {
     int values[perpompa_p004::kItems] = {};
@@ -367,6 +368,44 @@ int main(int argc, char** argv) {
     hostPins[5] = HIGH;
     tick(40); tick();
     check(!in_action && !rng_running, "Hold release stops pump");
+  } else if (test == "remote_hold_lcd_release") {
+    boot(true, true, false, true, true);
+    check(menu[10].value == REMOTE_HOLD && hwSetup.permit(perpompa_hw::kRemotePump,false),
+          "Hold setup and motor permit ready");
+    hostPins[5] = LOW;
+    lcd_cache_valid = false; // Force the source's real lcd.write repaint path.
+    hostReleaseD5DuringLcdPrint = true;
+    remote_start(); // The actual function performs a blocking LCD repaint.
+    check(hostPins[5] == HIGH && !hostReleaseD5DuringLcdPrint,
+          "D5 was released inside LCD repaint, not before remote_start");
+    check(!remote_started && !in_action && !rng_running && !usb_start,
+          "Hold must not arm motor after its contact opened during LCD I2C");
+    tick();
+    check(hostStepRises == 0 && hostPins[7] == LOW,
+          "delayed Hold repaint must not emit a STEP or RNG");
+    hostPins[5] = LOW;
+    remote_start();
+    check(in_action && remote_started,
+          "valid held LOW after repaint still starts normally");
+    tick();
+    check(hostStepRises == 1 && rng_running,
+          "fresh valid Hold start still drives exactly one step");
+  } else if (test == "remote_pulse_lcd_release") {
+    boot(true, true, false, true, false);
+    check(menu[10].value == REMOTE_PULSE &&
+          hwSetup.permit(perpompa_hw::kRemotePump,false),
+          "Pulse setup and motor permit ready");
+    hostPins[5] = LOW;
+    lcd_cache_valid = false;
+    hostReleaseD5DuringLcdPrint = true;
+    remote_start();
+    check(hostPins[5] == HIGH && !hostReleaseD5DuringLcdPrint,
+          "Pulse contact released inside LCD repaint");
+    check(in_action && remote_started,
+          "Pulse start is edge-triggered and survives an immediate release");
+    tick();
+    check(hostStepRises == 1 && rng_running,
+          "Pulse release during repaint still permits a legitimate STEP");
   } else if (test == "remote_pulse_stop") {
     boot(true, true);
     hostPins[5] = LOW;
