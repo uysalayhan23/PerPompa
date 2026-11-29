@@ -54,6 +54,7 @@ bool remote_last_read = HIGH;
 bool remote_stable_state = HIGH;
 bool remote_started = false;
 bool remote_armed = false; // Require stable released input before first remote start.
+uint8_t remote_mode_seen = REMOTE_PULSE;
 unsigned long remote_last_change_ms = 0;
 // Pulse contacts are sampled by the existing 1ms Timer1 tick so LCD/I2C
 // repaint cannot hide a complete HIGH/LOW pair from the main-loop debounce.
@@ -277,6 +278,7 @@ void setup(){
   if (menu[10].value < REMOTE_HOLD || menu[10].value > REMOTE_PULSE){
     menu[10].value = REMOTE_PULSE;
   }
+  remote_mode_seen = (uint8_t)menu[10].value;
   
   encoder = new ClickEncoder(ENCODER_PIN_B, ENCODER_PIN_A, ENCODER_PIN_BUTTON, ENCODER_STEPS_PER_NOTCH); //(Encoder A, Encoder B, PushButton)
   encoder->setAccelerationEnabled(false);
@@ -790,6 +792,25 @@ void remote_stop(){
 }
 
 void handle_remote_input(){
+  if (menu[10].value != remote_mode_seen){
+    // Treat an operator mode change as a new input epoch. A LOW observed
+    // while Hold was active must never replay as a Pulse START; conversely,
+    // a latched Pulse run must not survive a transition to released Hold.
+    remote_mode_seen = (uint8_t)menu[10].value;
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE){
+      remote_pulse_irq_pending = 0;
+      remote_pulse_irq_overflow = false;
+      remote_stable_state = remote_pulse_irq_stable;
+    }
+    remote_last_read = digitalRead(REMOTE_PIN);
+    remote_last_change_ms = millis();
+    remote_armed = (remote_stable_state == HIGH);
+    if (remote_started){
+      remote_stop();
+      hwForceIdle();
+    }
+    return; // No START is eligible on the same loop as the mode change.
+  }
   if (menu[10].value == REMOTE_PULSE){
     uint8_t stable, pending;
     bool released, overflow;

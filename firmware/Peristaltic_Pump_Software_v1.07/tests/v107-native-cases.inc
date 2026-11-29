@@ -441,6 +441,85 @@ int main(int argc, char** argv) {
       check(remote_started && in_action,
             "20ms HIGH bounce must not act as a distinct Pulse STOP");
     }
+  } else if (test == "remote_pulse_to_hold_high_stop") {
+    boot(true, true, false, true, false);
+    hostPins[5] = LOW;
+    tick(40);tick();
+    check(remote_started && in_action,
+          "Pulse starts with one qualified LOW before a mode change");
+    hostPins[5] = HIGH;
+    tick(40);tick();
+    check(remote_pulse_irq_stable == HIGH && remote_stable_state == HIGH &&
+          remote_started && in_action,
+          "Pulse remains latched after released HIGH");
+    menu[10].value = REMOTE_HOLD; // QA-only operator selection after stable HIGH.
+    tick(40);tick();
+    check(!remote_started && !in_action && !rng_running && hostPins[7] == LOW,
+          "entering Hold on a released contact must stop a latched Pulse motor");
+  } else if (test == "remote_hold_to_pulse_no_replay") {
+    boot(true, true, false, true, true);
+    check(menu[10].value == REMOTE_HOLD && remote_armed,
+          "Hold starts released and armed");
+    // A qualified LOW occurs while the main loop is blocked in Hold mode.
+    // The existing Timer1 callback still runs and must not queue a Pulse START.
+    const auto spend = [](unsigned long duration) {
+      for(unsigned long i = 0; i < duration; ++i){ ++hostMs; Timer1.fire(); }
+    };
+    hostPins[5] = LOW; spend(45);
+    hostPins[5] = HIGH; spend(45);
+    check(remote_pulse_irq_stable == HIGH && !in_action && !remote_started,
+          "blocked Hold closure completed without a motor action");
+    menu[10].value = REMOTE_PULSE; // QA-only mode selection before next loop.
+    tick(40);tick();
+    check(!in_action && !remote_started && !rng_running && hostStepRises == 0,
+          "an old Hold closure must not replay as Pulse START after mode change");
+    hostPins[5] = LOW;
+    tick(40);tick();tick();
+    check(in_action && remote_started && rng_running,
+          "a genuinely new LOW after entering Pulse still starts normally");
+  } else if (test == "remote_pulse_boot_low_irq") {
+    boot(true, true, true, true, false);
+    check(!remote_armed && !remote_started && remote_pulse_irq_stable == LOW,
+          "Pulse boot LOW remains disarmed");
+    tick(40);tick();
+    check(!remote_started && hostStepRises == 0,
+          "stable LOW held from power-up cannot start Pulse");
+    hostPins[5] = HIGH;
+    tick(40);tick();
+    check(remote_armed && !remote_started,
+          "30ms qualified HIGH only arms Pulse after boot LOW");
+    hostPins[5] = LOW;
+    tick(40);tick();tick();
+    check(remote_started && in_action && rng_running,
+          "first fresh qualified LOW starts Pulse after boot release");
+    hostPins[5] = HIGH;
+    tick(40);tick();
+    check(remote_started && in_action,
+          "released Pulse contact remains latched until new closure");
+    hostPins[5] = LOW;
+    tick(40);tick();
+    check(!remote_started && !in_action && !rng_running && hostPins[7] == LOW,
+          "newly qualified second closure stops Pulse after boot LOW");
+  } else if (test == "remote_pulse_overflow_rearm") {
+    boot(true, true, false, true, false);
+    hostPins[5] = LOW;
+    tick(40);
+    lcd_cache_valid = false;
+    hostPulseDuringLcdPrint = true;
+    hostPulseHighGapMs = 40;
+    hostPulseBurstCount = 4;
+    tick();tick(40);tick();
+    check(!remote_started && !in_action && !rng_running &&
+          remote_pulse_irq_pending == 0 && !remote_pulse_irq_overflow,
+          "overflow fails closed and clears the bounded pending queue");
+    const int stoppedSteps = hostStepRises;
+    tick(40);tick();
+    check(!remote_started && hostStepRises == stoppedSteps,
+          "no stale Pulse replay is permitted after queue overflow");
+    hostPins[5] = LOW;
+    tick(40);tick();tick();
+    check(remote_started && in_action && rng_running,
+          "a wholly new qualified LOW after overflow can rearm Pulse");
   } else if (test == "remote_pulse_stop") {
     boot(true, true);
     hostPins[5] = LOW;

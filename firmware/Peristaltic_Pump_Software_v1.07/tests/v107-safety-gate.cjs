@@ -11,7 +11,7 @@ const target = path.resolve(__dirname, '..');
 const sketchFile = path.join(target, 'Peristaltic_Pump_Software_v1.07.ino');
 const bytes = fs.readFileSync(sketchFile);
 const sha = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-const sourceSha = 'e240b0439c981518f59e734da830fd1399ba9b58';
+const sourceSha = 'e2a41352093d7b8e15a2db1c83f8cbdd511be16a';
 if (sha !== sourceSha) {
   console.error('SOURCE_CHANGED: v1.07 source SHA gate BLOCKED', sha);
   process.exit(2);
@@ -32,11 +32,25 @@ const cases = [
   'usb_irq_window_race', 'usb_timeout',
   'remote_boot_low', 'remote_hold_lcd_release', 'remote_pulse_lcd_release',
   'remote_pulse_lcd_close', 'remote_pulse_lcd_bounce', 'remote_pulse_lcd_overflow',
+  'remote_hold_to_pulse_no_replay', 'remote_pulse_to_hold_high_stop',
+  'remote_pulse_boot_low_irq', 'remote_pulse_overflow_rearm',
   'remote_pulse_stop', 'remote_debounce',
   'remote_hold_stress', 'usb_sequence_stress', 'remote_stale_click',
   'remote_dose_hold_latch', 'remote_dose_hw_inhibit', 'dose_finish'
 ];
 const mutations = [
+  {
+    name: 'MODE_CHANGE_REPLAYS_STALE_HOLD_EDGE',
+    before: 'remote_pulse_irq_pending = 0;\n      remote_pulse_irq_overflow = false;\n      remote_stable_state = remote_pulse_irq_stable;',
+    after: 'remote_pulse_irq_pending = 1;\n      remote_pulse_irq_overflow = false;\n      remote_stable_state = remote_pulse_irq_stable;',
+    caughtBy: 'remote_hold_to_pulse_no_replay'
+  },
+  {
+    name: 'MODE_CHANGE_REMOTE_STOP_BYPASSED',
+    before: 'if (remote_started){\n      remote_stop();\n      hwForceIdle();\n    }',
+    after: 'if (false && remote_started){\n      remote_stop();\n      hwForceIdle();\n    }',
+    caughtBy: 'remote_pulse_to_hold_high_stop'
+  },
   {
     name: 'PULSE_ISR_LOW_EVENT_DROPPED',
     before: 'if (remote_pulse_irq_pending < 3) ++remote_pulse_irq_pending;',

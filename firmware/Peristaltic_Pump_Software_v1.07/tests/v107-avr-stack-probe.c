@@ -149,7 +149,8 @@ int main(int argc, char **argv) {
     int soft09 = argc == 20;
     /* SOFT-24/25 use source-generated synthetic EEPROM interruption images;
      * neither mode models real power cuts, contact bounce or EEPE busy time. */
-    int soft29 = argc == 19 && !strcmp(argv[11],"--soft29-close");
+    int soft30 = argc == 19 && !strcmp(argv[11],"--soft30-mode");
+    int soft29 = argc == 19 && (!strcmp(argv[11],"--soft29-close")||soft30);
     int soft28 = argc == 19 && (!strcmp(argv[11],"--soft28-pulse")||soft29);
     int soft26 = argc == 19 && (!strcmp(argv[11],"--soft26-stop")||soft28);
     int soft27 = soft26 && getenv("PERPOMPA_SOFT27_CONCURRENT") != NULL;
@@ -307,6 +308,22 @@ int main(int argc, char **argv) {
     const uint16_t soft29_last_change_addr=soft29&&soft29_last_change_text?
         (uint16_t)read_number(soft29_last_change_text,2043u):0;
     if(soft29&&(!soft29_last_read_addr||!soft29_last_change_addr))return 2;
+    const char *soft30_name=soft30?getenv("PERPOMPA_SOFT30_SCENARIO"):NULL;
+    const char *soft30_pending_text=soft30?getenv("PERPOMPA_SOFT30_PENDING_ADDR"):NULL;
+    const char *soft30_overflow_text=soft30?getenv("PERPOMPA_SOFT30_OVERFLOW_ADDR"):NULL;
+    const uint16_t soft30_pending_addr=soft30&&soft30_pending_text?
+        (uint16_t)read_number(soft30_pending_text,2047u):0;
+    const uint16_t soft30_overflow_addr=soft30&&soft30_overflow_text?
+        (uint16_t)read_number(soft30_overflow_text,2047u):0;
+    const int soft30_hold_entry=soft30_name&&
+        (!strcmp(soft30_name,"hold_to_pulse_stale")||!strcmp(soft30_name,"hold_to_pulse_fresh"));
+    const int soft30_fresh=soft30_name&&
+        (!strcmp(soft30_name,"hold_to_pulse_fresh")||!strcmp(soft30_name,"pulse_boot_low"));
+    const int soft30_overrun=soft30_name&&!strcmp(soft30_name,"pulse_overflow");
+    if(soft30&&(!soft30_name||!soft30_pending_addr||!soft30_overflow_addr||
+       (strcmp(soft30_name,"pulse_to_hold")&&strcmp(soft30_name,"hold_to_pulse_stale")&&
+        strcmp(soft30_name,"hold_to_pulse_fresh")&&strcmp(soft30_name,"pulse_overflow")&&
+        strcmp(soft30_name,"pulse_boot_low"))))return 2;
     const char *soft27_twi_val=getenv("PERPOMPA_SOFT27_TWI_VAL_ADDR");
     const char *soft27_twi_cache=getenv("PERPOMPA_SOFT27_TWI_CACHE_ADDR");
     const char *soft27_twi_stop=getenv("PERPOMPA_SOFT27_TWI_STOP_PC");
@@ -433,6 +450,8 @@ int main(int argc, char **argv) {
     unsigned soft29_last_reads[5]={0};
     uint32_t soft29_last_changes[5]={0},soft29_millis_samples[5]={0};
     uint32_t soft29_sample_pcs[5]={0};
+    int soft30_switched=0,soft30_new_low=0,soft30_new_high=0;
+    unsigned soft30_pre_started=0,soft30_pre_action=0,soft30_pre_pending=0;
     unsigned long soft25_steps[8]={0};
     uint8_t soft25_armed[8]={0},soft25_started[8]={0},soft25_action[8]={0};
     uint8_t soft25_rng[8]={0},soft25_stable[8]={0};
@@ -522,7 +541,7 @@ int main(int argc, char **argv) {
                         /* SOFT-29 deliberately moves a second, individually
                          * debounced contact toward the blocking LCD repaint.
                          * SOFT-28's wider-separated contacts stay unchanged. */
-                        const unsigned later=soft29?1u:(soft26_stop_ms<230u)?4u:3u;
+                        const unsigned later=soft30?0u:soft29?1u:(soft26_stop_ms<230u)?4u:3u;
                         while(soft28_next_edge<2u*later){
                             const unsigned i=soft28_next_edge;
                             const unsigned when=soft29?
@@ -551,6 +570,42 @@ int main(int argc, char **argv) {
                                 soft29_millis_samples[i]=read_u32(avr,soft26_millis_addr);
                                 soft29_sample_pcs[i]=avr->pc;
                             }
+                        }
+                    }
+                    if(soft30&&!soft30_switched&&elapsed>=
+                       (avr_cycle_count_t)1100u*clock/1000u){
+                        const unsigned initial=read_u16(avr,menu_addr+10u*20u+4u);
+                        if(initial!=(unsigned)(soft30_hold_entry?0:1))return 2;
+                        soft30_pre_started=avr->data[soft25_started_addr];
+                        soft30_pre_action=avr->data[in_action_addr];
+                        soft30_pre_pending=avr->data[soft30_pending_addr];
+                        if(soft30_hold_entry){
+                            /* QA-only stale IRQ queue image; the native gate
+                             * generates it via Timer1 during blocked Hold. */
+                            avr->data[soft30_pending_addr]=1;
+                            avr->data[menu_addr+10u*20u+4u]=1;
+                            avr->data[menu_addr+10u*20u+5u]=0;
+                        }else if(!strcmp(soft30_name,"pulse_to_hold")){
+                            avr->data[menu_addr+10u*20u+4u]=0;
+                            avr->data[menu_addr+10u*20u+5u]=0;
+                        }else if(soft30_overrun){
+                            avr->data[soft30_pending_addr]=3;
+                            avr->data[soft30_overflow_addr]=1;
+                        }
+                        soft30_switched=1;
+                    }
+                    if(soft30&&soft30_fresh&&soft30_switched){
+                        if(!soft30_new_low&&elapsed>=
+                           (avr_cycle_count_t)1250u*clock/1000u){
+                            soft25_ext.value&=(uint8_t)~0x20u;
+                            if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft25_ext))return 2;
+                            avr_raise_irq(soft25_d5,0);soft30_new_low=1;
+                        }
+                        if(soft30_new_low&&!soft30_new_high&&elapsed>=
+                           (avr_cycle_count_t)1370u*clock/1000u){
+                            soft25_ext.value|=0x20u;
+                            if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft25_ext))return 2;
+                            avr_raise_irq(soft25_d5,1);soft30_new_high=1;
                         }
                     }
                     if(!soft26_first_start&&avr->data[soft25_started_addr])
@@ -693,7 +748,7 @@ int main(int argc, char **argv) {
                     }
                     if(elapsed>=(avr_cycle_count_t)6000*clock/1000u)break;
                 } else if(soft24){
-                    if(avr->cycle>=soft08_start+(avr_cycle_count_t)(soft28?1200:soft26?900:soft25?800:100)*clock/1000)break;
+                    if(avr->cycle>=soft08_start+(avr_cycle_count_t)(soft30?1700:soft28?1200:soft26?900:soft25?800:100)*clock/1000)break;
                 } else if(avr->cycle >= soft08_start+(avr_cycle_count_t)4400*clock/1000)break;
             }
         }
@@ -812,6 +867,25 @@ int main(int argc, char **argv) {
             if(!reboot_record || fwrite(ee_after,1,1024,reboot_record)!=1024 ||
                fclose(reboot_record))return 2;
             if(soft28){
+                if(soft30){
+                    printf("SOFT30_MODE_RESULT case=%s switched=%d initial_mode=%u final_mode=%u "
+                        "pre_started=%u pre_action=%u pre_pending=%u fresh_low=%d fresh_high=%d "
+                        "started=%u action=%u rng=%u step_high=%u pending=%u overflow=%u "
+                        "armed=%u steps=%lu uart_sent=%u uart_rx=%lu twi_timeout=%u "
+                        "eeprom_changed=%lu min_heap_gap=%u elapsed_ms=%llu\n",
+                        soft30_name,soft30_switched,(unsigned)(soft30_hold_entry?0:1),
+                        read_u16(avr,menu_addr+10u*20u+4u),
+                        soft30_pre_started,soft30_pre_action,soft30_pre_pending,
+                        soft30_new_low,soft30_new_high,
+                        avr->data[soft25_started_addr],avr->data[in_action_addr],
+                        avr->data[soft24_rng_addr],
+                        (unsigned)((avr->data[0x2b]&(1u<<7))!=0),
+                        avr->data[soft30_pending_addr],avr->data[soft30_overflow_addr],
+                        avr->data[soft24_remote_addr],soft24_step_rises,
+                        soft27_uart_sent,observed[2],soft27_fault_timeout_hit,
+                        different,min_heap_gap,
+                        soft08_start?(unsigned long long)((avr->cycle-soft08_start)*1000u/clock):0ull);
+                }
                 printf("%s ready=%u boot=%u cal=%u release_ms=%u wrap=%d high=%d low=%d released=%d edges=%u samples=%u start_events=%u stop_events=%u steps=%lu rng=%u action=%u started=%u stable=%u armed=%u usb=%u step_high=%u eeprom_changed=%lu uart_sent=%u uart_rx=%lu twi_fault=%u twi_wait=%u twi_timeout=%u min_heap_gap=%u second_low_ms=%u second_width_ms=%u first_start_us=%llu",
                     soft29?"SOFT29_CLOSE_RESULT":"SOFT28_PULSE_RESULT",
                     avr->data[lcd_ready_address],avr->data[boot_addr],
