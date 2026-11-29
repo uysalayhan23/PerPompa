@@ -90,6 +90,8 @@ int cal=0;
 boolean usb_start=0;
 perpompa_usb::Parser usbParser;
 bool usbDropUntilEmpty=false;
+bool usbEntryGuardActive=false;
+unsigned long usbEntryGuardStartMs=0;
 char inChar;
 
 
@@ -377,6 +379,10 @@ if (b == ClickEncoder::Clicked && menu_number_1 == 0 && !in_action &&
             usbDropUntilEmpty=false;
             hwForceIdle();
             inChar=0;
+            // USART may still be receiving a byte begun before USB entry.
+            // Do not arm START parsing until that byte has completed or died.
+            usbEntryGuardStartMs=millis();
+            usbEntryGuardActive=true;
           }
         }
         
@@ -475,6 +481,20 @@ if (in_action){
   break;
   
   case 9: {
+    // 5 ms entry quarantine: > one 9600-baud byte plus the bounded TWI
+    // timeout/ISR delay in the tested AVR model. Never treat a pre-entry
+    // first '@' delivered after the RX-ring purge as a fresh command.
+    if (usbEntryGuardActive) {
+      uint8_t discardBudget=32;
+      while (discardBudget && Serial.available()) {
+        --discardBudget;
+        (void)Serial.read();
+      }
+      if (!Serial.available() &&
+          (uint32_t)(millis()-usbEntryGuardStartMs)>=5UL)
+        usbEntryGuardActive=false;
+      break;
+    }
     // Bounded, nonblocking input. STOP events are processed before any STEP.
     uint8_t budget=32;
     while (budget && Serial.available()) {
@@ -823,6 +843,7 @@ void exit_action_menu(){
    migrationReviewAccepted=false;
    usbParser.reset();
    usbDropUntilEmpty=false;
+   usbEntryGuardActive=false;
    set_rng_running(false);
    // Leaving USB/Start actions must discard stale run state.
    usb_start = false;

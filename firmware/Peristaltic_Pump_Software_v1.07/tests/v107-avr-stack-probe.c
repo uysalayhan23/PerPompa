@@ -138,7 +138,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     int soft09 = argc == 20;
-    int soft20 = argc == 19 && !strcmp(argv[11],"--soft20-stale");
+    int soft21 = argc == 19 && !strcmp(argv[11],"--soft21-boundary");
+    int soft20 = argc == 19 && (!strcmp(argv[11],"--soft20-stale") || soft21);
     int soft08 = argc == 19 || soft09;
     int use_virtual_lcd = argc == 13 || soft08;
     if (soft09 && strcmp(argv[11],"--soft09-timing"))return 2;
@@ -275,6 +276,17 @@ int main(int argc, char **argv) {
     const uint16_t soft20_rng_addr=soft20&&soft20_rng_text?
         (uint16_t)read_number(soft20_rng_text,2047u):0;
     if(soft20&&!soft20_rng_addr)return 2;
+    /* SOFT-21: calibrate the actual Clicked transition once, then begin a
+     * simavr UART byte before that transition. simavr queues UART_IRQ_INPUT
+     * and delivers RXC after one complete 9600-baud character interval. */
+    const char *soft21_target_text=getenv("PERPOMPA_SOFT21_TARGET_ENTRY_CYCLE");
+    const avr_cycle_count_t soft21_target=soft21&&soft21_target_text?
+        (avr_cycle_count_t)read_number(soft21_target_text,100000000u):0;
+    const char *soft21_lead_text=getenv("PERPOMPA_SOFT21_LEAD_US");
+    const unsigned soft21_lead=soft21&&soft21_lead_text?
+        (unsigned)read_number(soft21_lead_text,6000u):0;
+    if(soft21&&soft21_target&&(!soft21_lead||
+        soft21_target<(avr_cycle_count_t)soft21_lead*(clock/1000000u)))return 2;
     const char *pump_payload="@2|p|1000|0";
     char pump_frame[40];
     int pump_frame_len=snprintf(pump_frame,sizeof(pump_frame),"%s|%04X\n",
@@ -287,6 +299,8 @@ int main(int argc, char **argv) {
     unsigned long soft20_step_rises=0;
     int soft20_old_step=0;
     unsigned soft20_rx_at_eepe=0,soft20_timer_at_eepe=0;
+    avr_cycle_count_t soft21_entry_cycle=0,soft21_first_input_cycle=0;
+    avr_cycle_count_t soft21_first_rx_cycle=0;
 
     for (; step < limit && avr->state == cpu_Running; step++) {
         if (soft08) {
@@ -301,6 +315,8 @@ int main(int argc, char **argv) {
                     avr_raise_irq(enc_a,ev->a);avr_raise_irq(enc_b,ev->b);avr_raise_irq(enc_btn,ev->btn);
                 }
                 int m=read_u16(avr,menu_addr), im=avr->data[in_menu_addr], ia=avr->data[in_action_addr];
+                if(soft21&&!soft21_entry_cycle&&m==9&&ia==1)
+                    soft21_entry_cycle=avr->cycle;
                 if((m!=previous_menu||im!=previous_in_menu||ia!=previous_action) && step%250==0) {
                     printf("SOFT08_MENU step=%lu ms=%llu menu=%d in_menu=%d in_action=%d boot=%u\n",
                     step,(unsigned long long)((avr->cycle-soft08_start)*1000/clock),m,im,ia,avr->data[boot_addr]);
@@ -309,7 +325,15 @@ int main(int argc, char **argv) {
                 if(soft20){
                     const avr_cycle_count_t elapsed=avr->cycle-soft08_start;
                     const avr_cycle_count_t per_us=clock/1000000u;
-                    if(soft20_first_eepe){
+                    if(soft21&&soft21_target){
+                        while(preentry_sent<(unsigned)pump_frame_len&&
+                            avr->cycle>=soft21_target-
+                                (avr_cycle_count_t)soft21_lead*per_us+
+                                (avr_cycle_count_t)preentry_sent*1042u*per_us){
+                            if(!preentry_sent)soft21_first_input_cycle=avr->cycle;
+                            avr_raise_irq(uart_input,(uint8_t)pump_frame[preentry_sent++]);
+                        }
+                    } else if(!soft21&&soft20_first_eepe){
                         while(preentry_sent<(unsigned)pump_frame_len&&
                             avr->cycle>=soft20_first_eepe+
                               (soft20_phase_us+preentry_sent*1042u)*per_us){
@@ -360,6 +384,8 @@ int main(int argc, char **argv) {
             soft20_old_step=step_high;
         }
         for (unsigned i = 0; i < 5; i++) if (avr->pc == vector_pc[i]) observed[i]++;
+        if(soft21&&preentry_sent&&!soft21_first_rx_cycle&&avr->pc==vector_pc[2])
+            soft21_first_rx_cycle=avr->cycle;
         if(soft09 && avr->pc == vector_pc[4]) {
             last_twi_cycle=avr->cycle;
             if(fine_first_step && !twi_after_last_cycle) twi_after_last_cycle=avr->cycle;
@@ -441,6 +467,11 @@ int main(int argc, char **argv) {
                   avr->data[soft20_usb_addr],avr->data[soft20_rng_addr],
                   (avr->data[0x2b]&(1u<<7))!=0,
                   soft20_rx_at_eepe,observed[2],soft20_timer_at_eepe,observed[0]);
+                if(soft21)printf("SOFT21_BOUNDARY_RESULT entry_cycle=%llu first_input_cycle=%llu first_rx_cycle=%llu lead_us=%u target_cycle=%llu\n",
+                    (unsigned long long)soft21_entry_cycle,
+                    (unsigned long long)soft21_first_input_cycle,
+                    (unsigned long long)soft21_first_rx_cycle,
+                    soft21_lead,(unsigned long long)soft21_target);
             }
             if(soft09) printf("SOFT09_FINE_TIMING phase_ms=%u fine_start_step=%lu first_byte_step=%lu last_byte_step=%lu first_byte_cycle=%llu last_byte_cycle=%llu byte_transitions=%u byte_changes=%u twi_between_bytes=%lu timer1_between_bytes=%lu twi_last_before_first_cycle=%llu twi_first_after_last_cycle=%llu\n",
               phase_ms,fine_start_step,fine_first_step,fine_last_step,

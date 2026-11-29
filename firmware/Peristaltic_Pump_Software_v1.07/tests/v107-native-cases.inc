@@ -136,6 +136,7 @@ int main(int argc, char** argv) {
     tick();
     check(hostStepRises == 0 && !usb_start && !rng_running,
           "USB entry must not replay pre-entry UART START");
+    tick(5); tick(); // allow the entry RX quarantine to expire before fresh START
     Serial.inject(usbPumpFrame()); // genuinely new command after USB entry
     tick();
     check(hostStepRises == 1 && usb_start && rng_running,
@@ -143,6 +144,26 @@ int main(int argc, char** argv) {
     Serial.inject("x");tick();
     check(hostStepRises == 1 && !usb_start && !rng_running,
           "fresh post-entry STOP returns to safe idle");
+  } else if (test == "usb_entry_quarantine") {
+    boot(true, true);
+    menu_number_1 = 9;
+    encoder->button = ClickEncoder::Clicked;
+    tick();
+    check(in_action && usbEntryGuardActive && !usb_start,
+          "opening USB starts a bounded receive quarantine");
+    Serial.inject(usbPumpFrame()); // in-flight or immediate-entry command
+    tick(5);
+    check(hostStepRises == 0 && !usb_start && !rng_running,
+          "a command delivered during USB entry must be discarded");
+    tick(); // first eligible turn only arms; cannot replay the discarded frame
+    check(!usbEntryGuardActive && hostStepRises == 0 && !usb_start,
+          "quarantine ends without replay after enough elapsed time");
+    Serial.inject(usbPumpFrame());tick();
+    check(hostStepRises == 1 && usb_start && rng_running,
+          "a new START after entry quarantine remains accepted");
+    Serial.inject("x");tick();
+    check(hostStepRises == 1 && !usb_start && !rng_running,
+          "STOP after a newly accepted START leaves safe idle");
   } else if (test == "usb_stop") {
     boot(true, true);
     menu_number_1 = 9;
