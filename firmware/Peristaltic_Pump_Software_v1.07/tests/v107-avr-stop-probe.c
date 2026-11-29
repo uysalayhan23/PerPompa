@@ -1,4 +1,4 @@
-/* SOFT-10/11/12/13/14: bounded AVR-image STOP/Dose/USB/time probe.
+/* SOFT-10/11/12/13/14/15: bounded AVR-image STOP/Dose/USB/time probe.
  * Virtual I2C ACK, synthetic authorized EEPROM, GPIO/UART inputs ONLY.
  * No physical motor, EEPROM write-time, SREG-all-path or stop-latency proof.
  */
@@ -107,11 +107,15 @@ int main(int argc,char **argv) {
   if(rollover_mode&&rollover_at_ms<=101)return 2;
   const int dose_mode=!strncmp(mode,"dose_",5);
   const int usb_roll_mode=!strncmp(mode,"usb_roll_",9);
+  const int usb_budget_mode=!strncmp(mode,"usb_budget_",11);
   if(strcmp(mode,"local")&&strcmp(mode,"remote")&&strcmp(mode,"remote_only")&&
      strcmp(mode,"remote_fresh")&&strcmp(mode,"usb")&&
      strcmp(mode,"usb_roll_valid")&&strcmp(mode,"usb_roll_faststop")&&
      strcmp(mode,"usb_roll_timeout")&&strcmp(mode,"usb_roll_timeout_only")&&
      strcmp(mode,"usb_roll_reset")&&strcmp(mode,"usb_roll_badcrc")&&
+     strcmp(mode,"usb_budget_31")&&strcmp(mode,"usb_budget_32")&&
+     strcmp(mode,"usb_budget_33")&&strcmp(mode,"usb_budget_63")&&
+     strcmp(mode,"usb_budget_stop")&&strcmp(mode,"usb_budget_validstop")&&
      strcmp(mode,"dose_hold_idle")&&strcmp(mode,"dose_hold_stale")&&
      strcmp(mode,"dose_hold_fresh")&&strcmp(mode,"dose_hold_reclose")&&
      strcmp(mode,"dose_pulse_reclose")&&strcmp(mode,"dose_remote_overlap")&&
@@ -173,6 +177,9 @@ int main(int argc,char **argv) {
     if(strcmp(mode,"remote_only"))button(1480);
     add(1580+offset,REMOTE,1);stop_ms=1580+offset;
     if(!strcmp(mode,"remote_fresh"))button(2250);
+  } else if(usb_budget_mode) {
+    navigate(200,9);button(650);serial_pump(1000);
+    serial_pump(1720);stop_ms=2300+offset;add(stop_ms,UART,'x');
   } else if(usb_roll_mode) {
     navigate(200,9);button(650);
     if(!strcmp(mode,"usb_roll_valid")) {
@@ -214,7 +221,20 @@ int main(int argc,char **argv) {
   unsigned long first_usb_stop_ms=0,last_usb_stop_ms=0;
   unsigned long step_rises_at_first_usb_stop=0,step_rises_at_last_usb_stop=0;
   unsigned long step_rises_at_first_usb_start=0;
+  unsigned long step_rises_at_second_usb_start=0;
   int was_usb_start=0;
+  /* SOFT-15 QA-only direct HardwareSerial RX-ring saturation. The ring is
+   * populated as though its ISR had received the bytes; this does NOT model
+   * a physical UART baud rate, UART overrun flag or electrical STOP latency. */
+  const char *serial_addr_text=getenv("PERPOMPA_SOFT15_SERIAL_ADDR");
+  const char *budget_drop_text=getenv("PERPOMPA_SOFT15_DROP_ADDR");
+  const int budget_instrumented=usb_budget_mode&&serial_addr_text&&budget_drop_text;
+  const uint16_t budget_serial=budget_instrumented?
+    (uint16_t)read_num(serial_addr_text,1930):0;
+  const uint16_t budget_drop=budget_instrumented?
+    (uint16_t)read_num(budget_drop_text,2047):0;
+  int budget_injected=0,budget_drop_seen=0,budget_drop_cleared=0;
+  int budget_rx_size=0,budget_stop_offset=-1;
   int had_action=0,was_action=0,started_steps=0;
   int inhibit_injected=0;
   int rollover_injected=0;
@@ -303,6 +323,35 @@ int main(int argc,char **argv) {
           avr->data[trace_parser+50],avr->data[0x543],avr->data[0x544]);
         trace_previous_drop=avr->data[trace_drop];
       }
+      if(budget_instrumented) {
+        if(avr->data[budget_drop])budget_drop_seen=1;
+        if(budget_drop_seen&&!avr->data[budget_drop])budget_drop_cleared=1;
+        if(!budget_injected&&ms>=(unsigned long)(1290+phase*17)) {
+          uint8_t queued[63];int n=0;
+          if(!strcmp(mode,"usb_budget_validstop")) {
+            const char *p="@2|p|1000|0";
+            n=snprintf((char *)queued,sizeof(queued),"%s|%04X\nx",p,crc(p));
+          } else {
+            n=!strcmp(mode,"usb_budget_31")?31:
+              !strcmp(mode,"usb_budget_32")?32:
+              !strcmp(mode,"usb_budget_33")?33:63;
+            memset(queued,'z',(size_t)n);
+            if(!strcmp(mode,"usb_budget_stop")) {
+              budget_stop_offset=phase*15;
+              queued[budget_stop_offset]='x';
+            }
+          }
+          if(n<1||n>63)return 2;
+          const uint16_t head=(uint16_t)(budget_serial+25u);
+          const uint16_t tail=(uint16_t)(budget_serial+26u);
+          const uint16_t data=(uint16_t)(budget_serial+29u);
+          const unsigned start_head=avr->data[head];
+          if(start_head!=avr->data[tail]||start_head>=64u)return 2;
+          for(int i=0;i<n;i++)avr->data[data+(start_head+(unsigned)i)%64u]=queued[i];
+          avr->data[head]=(uint8_t)((start_head+(unsigned)n)%64u);
+          budget_rx_size=n;budget_injected=1;
+        }
+      }
       if(!strcmp(mode,"dose_hold_inhibit")&&ms>=850&&!inhibit_injected) {
         uint8_t contents[1024];
         avr_eeprom_desc_t state={.ee=contents,.offset=0,.size=1024};
@@ -319,6 +368,7 @@ int main(int argc,char **argv) {
       const int running_usb=avr->data[usb_addr]!=0;
       if(running_usb&&!was_usb_start) {
         usb_starts++;
+        if(usb_starts==2)step_rises_at_second_usb_start=step_rises;
         last_usb_start_ms=ms;
         if(!first_usb_start_ms) {
           first_usb_start_ms=ms;
@@ -355,7 +405,7 @@ int main(int argc,char **argv) {
   }
   ee.ee=after;if(avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&ee))return 2;
   unsigned ee_diff=0;for(unsigned i=0;i<1024;i++)if(before[i]!=after[i])ee_diff++;
-  printf("SOFT10_RESULT mode=%s phase=%d events=%d/%d instructions=%lu lcd=%u menu=%u action=%u remote_started=%u usb_start=%u rng=%u rng_port=%u step_port=%u first_action_ms=%lu last_stop_ms=%lu step_rises_at_stop=%lu step_rises=%lu resumes=%u resume_ms=%lu step_rises_at_resume=%lu pre_stop_rises=%lu quiet_rises=%lu end_rises=%lu eeprom_changed=%u i2c_acks=%lu inhibit_injected=%u first_stop_remote_latched=%u first_stop_step_rises=%lu rollover_injected=%d millis_initial=%lu millis_final=%lu rollover_observed_ms=%lu usb_starts=%u usb_stops=%u first_usb_start_ms=%lu last_usb_start_ms=%lu first_usb_stop_ms=%lu last_usb_stop_ms=%lu step_rises_at_first_usb_start=%lu step_rises_at_first_usb_stop=%lu step_rises_at_last_usb_stop=%lu\n",
+  printf("SOFT10_RESULT mode=%s phase=%d events=%d/%d instructions=%lu lcd=%u menu=%u action=%u remote_started=%u usb_start=%u rng=%u rng_port=%u step_port=%u first_action_ms=%lu last_stop_ms=%lu step_rises_at_stop=%lu step_rises=%lu resumes=%u resume_ms=%lu step_rises_at_resume=%lu pre_stop_rises=%lu quiet_rises=%lu end_rises=%lu eeprom_changed=%u i2c_acks=%lu inhibit_injected=%u first_stop_remote_latched=%u first_stop_step_rises=%lu rollover_injected=%d millis_initial=%lu millis_final=%lu rollover_observed_ms=%lu usb_starts=%u usb_stops=%u first_usb_start_ms=%lu last_usb_start_ms=%lu first_usb_stop_ms=%lu last_usb_stop_ms=%lu step_rises_at_first_usb_start=%lu step_rises_at_first_usb_stop=%lu step_rises_at_last_usb_stop=%lu budget_injected=%d budget_rx_size=%d budget_drop_seen=%d budget_drop_cleared=%d budget_stop_offset=%d step_rises_at_second_usb_start=%lu\n",
     mode,phase,next_event,event_count,steps,avr->data[lcd_addr],word(avr,menu_addr),
     avr->data[action_addr],avr->data[remote_addr],avr->data[usb_addr],
     avr->data[rng_addr],(avr->data[0x28]&1)!=0,(avr->data[0x2b]&(1<<7))!=0,
@@ -367,7 +417,9 @@ int main(int argc,char **argv) {
     (unsigned long)(rollover_mode?dword(avr,timer_millis_addr):0),
     rollover_observed_ms,usb_starts,usb_stops,
     first_usb_start_ms,last_usb_start_ms,first_usb_stop_ms,last_usb_stop_ms,
-    step_rises_at_first_usb_start,step_rises_at_first_usb_stop,step_rises_at_last_usb_stop);
+    step_rises_at_first_usb_start,step_rises_at_first_usb_stop,step_rises_at_last_usb_stop,
+    budget_injected,budget_rx_size,budget_drop_seen,budget_drop_cleared,
+    budget_stop_offset,step_rises_at_second_usb_start);
   if(!start||!had_action||(!started_steps&&!usb_roll_mode)||
       (!dose_mode&&!at_pre_stop&&!usb_roll_mode)||
       ((!at_quiet||!at_end)&&!usb_roll_mode)||
@@ -377,5 +429,6 @@ int main(int argc,char **argv) {
       (rollover_mode&&(!rollover_injected||!rollover_observed_ms||
         dword(avr,timer_millis_addr)>=injected_timer_millis))||
       avr->state!=cpu_Running)return 2;
+  if(usb_budget_mode&&(!budget_instrumented||!budget_injected))return 2;
   return 0;
 }

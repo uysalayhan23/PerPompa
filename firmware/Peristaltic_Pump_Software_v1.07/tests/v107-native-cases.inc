@@ -179,6 +179,63 @@ int main(int argc, char** argv) {
     check(hostStepRises == 1 && !usb_start && !rng_running, "overflow must fail closed");
     tick();
     check(hostStepRises == 1 && hostPins[7] == LOW, "overflow discard adds no STEP");
+  } else if (test == "usb_budget_31" || test == "usb_budget_32" ||
+             test == "usb_budget_33" || test == "usb_budget_63") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    Serial.inject(usbPumpFrame());
+    tick();
+    check(usb_start && rng_running && hostStepRises == 1,
+          "bounded-queue case starts from running pump");
+    const size_t count=test == "usb_budget_31" ? 31 :
+      test == "usb_budget_32" ? 32 : test == "usb_budget_33" ? 33 : 63;
+    Serial.inject(std::string(count, 'z'));
+    tick();
+    check(Serial.available() == static_cast<int>(count > 32 ? count-32 : 0),
+          "exactly 32 or fewer bytes read per action loop");
+    check(usbDropUntilEmpty == (count > 32),
+          "discard flag activates only when the 32-byte budget is exhausted with backlog");
+    check(hostStepRises == 1 && !usb_start && !rng_running &&
+          hostPins[7] == LOW && hostPins[A0] == LOW,
+          "full queue and parser rejects fail closed without another STEP");
+    tick();
+    check(!usbDropUntilEmpty && Serial.available() == 0,
+          "discard mode drains backlog and exits on empty queue");
+  } else if (test == "usb_budget_stop_order") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    Serial.inject(usbPumpFrame());
+    tick();
+    check(hostStepRises == 1 && usb_start, "running before mixed START/STOP batch");
+    Serial.inject(usbPumpFrame() + "x");
+    tick();
+    check(hostStepRises == 1 && !usb_start && !rng_running &&
+          hostPins[7] == LOW && !usbDropUntilEmpty,
+          "STOP overrides a valid new START in one under-budget batch");
+  } else if (test == "usb_budget_fresh") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    Serial.inject(usbPumpFrame());
+    tick();
+    check(hostStepRises == 1 && usb_start, "running before bounded overload");
+    Serial.inject(std::string(63,'z'));
+    tick();
+    check(usbDropUntilEmpty && !usb_start && !rng_running,
+          "over-budget backlog stops the pump");
+    tick();
+    check(!usbDropUntilEmpty && Serial.available() == 0 &&
+          hostStepRises == 1, "backlog fully discarded without a new STEP");
+    Serial.inject(usbPumpFrame());
+    tick();
+    check(usb_start && rng_running && hostStepRises == 2,
+          "fresh CRC-valid command after drained overload can START");
+    Serial.inject("x");
+    tick();
+    check(!usb_start && !rng_running && hostStepRises == 2,
+          "fresh command still honors explicit STOP");
   } else if (test == "usb_irq_window_race") {
     boot(true, true);
     menu_number_1 = 9;

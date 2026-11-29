@@ -26,12 +26,26 @@ const cases = [
   'locked_idle', 'hw_locked', 'ready_idle', 'witness_damaged', 'partial_slot',
   'lcd_fail_closed', 'local_stop',
   'usb_stop', 'usb_bad_crc', 'usb_trailing_data', 'usb_stop_same_batch',
-  'usb_zero_rate', 'usb_overflow', 'usb_irq_window_race', 'usb_timeout',
+  'usb_zero_rate', 'usb_overflow', 'usb_budget_31', 'usb_budget_32',
+  'usb_budget_33', 'usb_budget_63', 'usb_budget_stop_order', 'usb_budget_fresh',
+  'usb_irq_window_race', 'usb_timeout',
   'remote_boot_low', 'remote_pulse_stop', 'remote_debounce',
   'remote_hold_stress', 'usb_sequence_stress', 'remote_stale_click',
   'remote_dose_hold_latch', 'remote_dose_hw_inhibit', 'dose_finish'
 ];
 const mutations = [
+  {
+    name: 'UART_BUDGET_OFF_BY_ONE',
+    before: 'uint8_t budget=32;',
+    after: 'uint8_t budget=31;',
+    caughtBy: 'usb_budget_32'
+  },
+  {
+    name: 'UART_BUDGET_OVERFLOW_DISABLED',
+    before: 'if (!budget && Serial.available()) {',
+    after: 'if (false && Serial.available()) {',
+    caughtBy: 'usb_budget_33'
+  },
   {
     name: 'UART_RX_WINDOW_RACE_REINTRODUCED',
     before: 'if (!budget && Serial.available()) {',
