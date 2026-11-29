@@ -274,6 +274,7 @@ int main(int argc, char **argv) {
     const char *soft20_pc_text=getenv("PERPOMPA_SOFT20_EEPE_PC");
     const uint32_t soft20_eepe_pc=soft20&&soft20_pc_text?
        (uint32_t)read_number(soft20_pc_text,32767u):0;
+    const int soft23_trace=soft20&&getenv("PERPOMPA_SOFT23_EEPE_TRACE")!=NULL;
     const char *soft20_phase_text=getenv("PERPOMPA_SOFT20_PHASE_US");
     const unsigned soft20_phase_us=soft20&&soft20_phase_text?
        (unsigned)read_number(soft20_phase_text,8000u):0;
@@ -344,6 +345,9 @@ int main(int argc, char **argv) {
     unsigned long soft20_step_rises=0;
     int soft20_old_step=0;
     unsigned soft20_rx_at_eepe=0,soft20_timer_at_eepe=0;
+    struct Soft23EepEvent {uint16_t addr;uint8_t byte;avr_cycle_count_t cycle;};
+    struct Soft23EepEvent soft23_eep[64];
+    unsigned soft23_count=0;
     avr_cycle_count_t soft21_entry_cycle=0,soft21_first_input_cycle=0;
     avr_cycle_count_t soft21_first_rx_cycle=0;
     avr_cycle_count_t soft22_arm_cycle=0,soft22_disarm_cycle=0;
@@ -463,6 +467,11 @@ int main(int argc, char **argv) {
         uint32_t pc_before = avr->pc;
         if(soft20&&pc_before==soft20_eepe_pc){
             soft20_eepe_count++;
+            if(soft23_trace){
+                if(soft23_count>=sizeof(soft23_eep)/sizeof(soft23_eep[0]))return 2;
+                soft23_eep[soft23_count++]=(struct Soft23EepEvent){
+                    read_u16(avr,0x0041),avr->data[0x0040],avr->cycle};
+            }
             if(!soft20_first_eepe){
                 soft20_first_eepe=avr->cycle;
                 soft20_rx_at_eepe=(unsigned)observed[2];
@@ -569,6 +578,21 @@ int main(int argc, char **argv) {
                     (unsigned long long)soft21_first_input_cycle,
                     (unsigned long long)soft21_first_rx_cycle,
                     soft21_lead,(unsigned long long)soft21_target);
+                if(soft23_trace){
+                    avr_cycle_count_t minDelta=UINT64_MAX,maxDelta=0;
+                    printf("SOFT23_EEPE_TRACE count=%u bytes=",soft23_count);
+                    for(unsigned k=0;k<soft23_count;k++){
+                        printf("%u:%02X,",soft23_eep[k].addr,soft23_eep[k].byte);
+                        if(k){
+                            const avr_cycle_count_t delta=soft23_eep[k].cycle-soft23_eep[k-1].cycle;
+                            if(delta<minDelta)minDelta=delta;
+                            if(delta>maxDelta)maxDelta=delta;
+                        }
+                    }
+                    printf(" min_gap_cycles=%llu max_gap_cycles=%llu\n",
+                        (unsigned long long)(soft23_count>1?minDelta:0),
+                        (unsigned long long)maxDelta);
+                }
                 if(soft22)printf("SOFT22_GUARD_RESULT arm_cycle=%llu disarm_cycle=%llu arm_ms=%u disarm_ms=%u millis_wrap=%d preset_ms=%u offset_us=%ld\n",
                     (unsigned long long)soft22_arm_cycle,
                     (unsigned long long)soft22_disarm_cycle,
