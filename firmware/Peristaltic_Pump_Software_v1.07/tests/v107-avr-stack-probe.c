@@ -149,13 +149,15 @@ int main(int argc, char **argv) {
     int soft09 = argc == 20;
     /* SOFT-24/25 use source-generated synthetic EEPROM interruption images;
      * neither mode models real power cuts, contact bounce or EEPE busy time. */
+    int soft31 = argc == 19 && !strcmp(argv[11],"--soft31-encoder");
+    int soft31_reboot = argc == 19 && !strcmp(argv[11],"--soft31-reboot");
     int soft30 = argc == 19 && !strcmp(argv[11],"--soft30-mode");
     int soft29 = argc == 19 && (!strcmp(argv[11],"--soft29-close")||soft30);
     int soft28 = argc == 19 && (!strcmp(argv[11],"--soft28-pulse")||soft29);
     int soft26 = argc == 19 && (!strcmp(argv[11],"--soft26-stop")||soft28);
     int soft27 = soft26 && getenv("PERPOMPA_SOFT27_CONCURRENT") != NULL;
     int soft25 = argc == 19 && (!strcmp(argv[11],"--soft25-remote")||soft26);
-    int soft24 = argc == 19 && (!strcmp(argv[11],"--soft24-reboot")||soft25);
+    int soft24 = argc == 19 && (!strcmp(argv[11],"--soft24-reboot")||soft25||soft31_reboot);
     int soft22 = argc == 19 && !strcmp(argv[11],"--soft22-boundary");
     int soft21 = argc == 19 && (!strcmp(argv[11],"--soft21-boundary") || soft22);
     int soft20 = argc == 19 && (!strcmp(argv[11],"--soft20-stale") || soft21);
@@ -163,7 +165,7 @@ int main(int argc, char **argv) {
     int use_virtual_lcd = argc == 13 || soft08;
     if (soft09 && strcmp(argv[11],"--soft09-timing"))return 2;
     if (soft08 && !soft09 && strcmp(argv[11], "--soft08-menu") &&
-        strcmp(argv[11],"--soft08-no-save") && !soft20 && !soft24)return 2;
+        strcmp(argv[11],"--soft08-no-save") && !soft20 && !soft24 && !soft31)return 2;
     if (use_virtual_lcd && !soft08 && strcmp(argv[11], "--virtual-lcd") &&
         strcmp(argv[11], "--virtual-lcd-nack")) return 2;
     if (classifier_self_test()) return 2;
@@ -217,6 +219,8 @@ int main(int argc, char **argv) {
     avr_irq_t *enc_btn=soft08 ? avr_io_getirq(avr,AVR_IOCTL_IOPORT_GETIRQ('D'),2) : NULL;
     avr_irq_t *soft25_d5=soft25 ? avr_io_getirq(avr,AVR_IOCTL_IOPORT_GETIRQ('D'),5):NULL;
     avr_ioport_external_t soft25_ext={.name='D',.mask=0x3c,.value=0x1c};
+    avr_irq_t *soft31_d5=soft31 ? avr_io_getirq(avr,AVR_IOCTL_IOPORT_GETIRQ('D'),5):NULL;
+    avr_ioport_external_t soft31_ext={.name='D',.mask=0x20,.value=0x20};
     if(soft08) {
         if(!enc_a||!enc_b||!enc_btn)return 2;
         avr_raise_irq(enc_a,1);avr_raise_irq(enc_b,1);avr_raise_irq(enc_btn,1);
@@ -225,6 +229,10 @@ int main(int argc, char **argv) {
         if(!soft25_d5||avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft25_ext))return 2;
         /* Drive LOW before setup() executes INPUT_PULLUP/digitalRead(D5). */
         avr_raise_irq(soft25_d5,0);
+    }
+    if(soft31){
+        if(!soft31_d5||avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft31_ext))return 2;
+        avr_raise_irq(soft31_d5,1);
     }
 
     avr_irq_t *uart_input = avr_io_getirq(avr, AVR_IOCTL_UART_GETIRQ('0'), UART_IRQ_INPUT);
@@ -257,7 +265,7 @@ int main(int argc, char **argv) {
     /* Pin-level operator action sequence: Cal menu, edit one notch, exit,
        Save Settings. Every edge goes via simavr D2/D3/D4 GPIO input IRQ. */
     struct Soft08Event {uint16_t ms;int a,b,btn;};
-    struct Soft08Event events[60];
+    struct Soft08Event events[128];
     int event_count=0;
     int a=1,b=1;
     for(int segment=0;segment<3;segment++) {
@@ -275,6 +283,31 @@ int main(int argc, char **argv) {
     }
     if(soft08 && !strcmp(argv[11],"--soft08-no-save"))event_count-=2;
     if(soft24)event_count=0;
+    /* SOFT-31 deliberately uses pin-level D2/D3/D4, not a menu SRAM edit:
+     * 10 detents -> Remote, Clicked -> edit, 1 detent Hold to Pulse, Clicked
+     * -> exit, 10 detents -> Save, Clicked -> persist. The original SOFT-08
+     * seven-detent calibration oracle remains unchanged.
+     */
+    if(soft31){
+        event_count=0;a=1;b=1;
+        const int slow=getenv("PERPOMPA_SOFT31_SLOW")!=NULL;
+        const int starts[]={200,slow?3000:1300,slow?3950:2050};
+        const int detents[]={10,1,10};
+        const int pressed[]={slow?1900:630,slow?3300:1500,slow?5700:2550};
+        for(int segment=0;segment<3;segment++){
+            for(int k=0;k<detents[segment]*4;k++){
+                int phase=(k%4+1)%4;
+                a=(phase==0||phase==1)?1:0;
+                b=(phase==0||phase==3)?1:0;
+                events[event_count++]=(struct Soft08Event){(uint16_t)(starts[segment]+k*(slow?40:8)),a,b,1};
+            }
+            events[event_count++]=(struct Soft08Event){(uint16_t)pressed[segment],a,b,0};
+            events[event_count++]=(struct Soft08Event){(uint16_t)(pressed[segment]+100),a,b,1};
+        }
+        if(event_count!=90)return 2;
+        /* Deliberate QA negative: exercise editing without the Save click. */
+        if(getenv("PERPOMPA_SOFT31_SKIP_SAVE"))event_count-=2;
+    }
 
     const char *soft24_rng_text=getenv("PERPOMPA_SOFT24_RNG_ADDR");
     const char *soft24_usb_text=getenv("PERPOMPA_SOFT24_USB_ADDR");
@@ -324,6 +357,34 @@ int main(int argc, char **argv) {
        (strcmp(soft30_name,"pulse_to_hold")&&strcmp(soft30_name,"hold_to_pulse_stale")&&
         strcmp(soft30_name,"hold_to_pulse_fresh")&&strcmp(soft30_name,"pulse_overflow")&&
         strcmp(soft30_name,"pulse_boot_low"))))return 2;
+    const char *soft31_name=soft31?getenv("PERPOMPA_SOFT31_SCENARIO"):NULL;
+    const char *soft31_pending_text=soft31?getenv("PERPOMPA_SOFT31_PENDING_ADDR"):NULL;
+    const char *soft31_started_text=(soft31||soft31_reboot)?
+        getenv("PERPOMPA_SOFT31_STARTED_ADDR"):NULL;
+    const char *soft31_rng_text=soft31?getenv("PERPOMPA_SOFT31_RNG_ADDR"):NULL;
+    const char *soft31_mode_text=soft31?getenv("PERPOMPA_SOFT31_MODE_ADDR"):NULL;
+    const char *soft31_table_text=(soft31||soft31_reboot)?
+        getenv("PERPOMPA_SOFT31_MENU_TABLE_ADDR"):NULL;
+    const uint16_t soft31_pending=soft31&&soft31_pending_text?
+        (uint16_t)read_number(soft31_pending_text,2047u):0;
+    const uint16_t soft31_started=(soft31||soft31_reboot)&&soft31_started_text?
+        (uint16_t)read_number(soft31_started_text,2047u):0;
+    const uint16_t soft31_rng=soft31&&soft31_rng_text?
+        (uint16_t)read_number(soft31_rng_text,2047u):0;
+    const uint16_t soft31_mode=soft31&&soft31_mode_text?
+        (uint16_t)read_number(soft31_mode_text,2047u):0;
+    const uint16_t soft31_table=(soft31||soft31_reboot)&&soft31_table_text?
+        (uint16_t)read_number(soft31_table_text,2047u):0;
+    if(soft31_reboot&&(!soft31_table||!soft31_started))return 2;
+    const int soft31_fresh=soft31_name&&
+        (!strcmp(soft31_name,"hold_to_pulse_fresh")||
+         !strcmp(soft31_name,"pulse_to_hold_contact"));
+    const int soft31_slow=soft31&&getenv("PERPOMPA_SOFT31_SLOW")!=NULL;
+    if(soft31&&(!soft31_name||!soft31_pending||!soft31_started||!soft31_rng||
+        !soft31_mode||!soft31_table||(strcmp(soft31_name,"hold_to_pulse_idle")&&
+        strcmp(soft31_name,"hold_to_pulse_fresh")&&
+        strcmp(soft31_name,"pulse_to_hold_idle")&&
+        strcmp(soft31_name,"pulse_to_hold_contact"))))return 2;
     const char *soft27_twi_val=getenv("PERPOMPA_SOFT27_TWI_VAL_ADDR");
     const char *soft27_twi_cache=getenv("PERPOMPA_SOFT27_TWI_CACHE_ADDR");
     const char *soft27_twi_stop=getenv("PERPOMPA_SOFT27_TWI_STOP_PC");
@@ -484,6 +545,12 @@ int main(int argc, char **argv) {
     int soft22_fault_refresh=0,soft22_fault_active=0,soft22_fault_timeout_hit=0;
     unsigned long soft22_fault_wait_hits=0;
     avr_cycle_count_t soft22_fault_start=0,soft22_fault_end=0;
+    int soft31_low=0,soft31_high=0,soft31_new_low=0,soft31_new_high=0;
+    int soft31_pre_sample=0,soft31_mode_changed=0,soft31_save_seen=0;
+    unsigned soft31_pre_pending=0,soft31_pre_mode=0,soft31_pre_in_menu=0;
+    unsigned soft31_mode_change_in_menu=0,soft31_uart_sent=0;
+    unsigned long soft31_steps=0;
+    int soft31_old_step=0;
 
     for (; step < limit && avr->state == cpu_Running; step++) {
         if (soft08) {
@@ -492,6 +559,54 @@ int main(int argc, char **argv) {
                 printf("SOFT08_START cycle=%llu menu=%u boot=%u\n",(unsigned long long)soft08_start,read_u16(avr,menu_addr),avr->data[boot_addr]);
             }
             if(soft08_start) {
+                if(soft31){
+                    const avr_cycle_count_t elapsed=avr->cycle-soft08_start;
+                    const avr_cycle_count_t low_at=(avr_cycle_count_t)(soft31_slow?2400u:1000u)*clock/1000u;
+                    const avr_cycle_count_t high_at=(avr_cycle_count_t)(soft31_slow?2550u:1100u)*clock/1000u;
+                    if(!soft31_low&&elapsed>=low_at){
+                        soft31_ext.value&=(uint8_t)~0x20u;
+                        if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft31_ext))return 2;
+                        avr_raise_irq(soft31_d5,0);soft31_low=1;
+                    }
+                    if(soft31_low&&!soft31_high&&elapsed>=high_at){
+                        soft31_ext.value|=0x20u;
+                        if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft31_ext))return 2;
+                        avr_raise_irq(soft31_d5,1);soft31_high=1;
+                    }
+                    if(!soft31_pre_sample&&elapsed>=
+                       (avr_cycle_count_t)(soft31_slow?2700u:1180u)*clock/1000u){
+                        soft31_pre_pending=avr->data[soft31_pending];
+                        soft31_pre_mode=read_u16(avr,soft31_table+10u*20u+4u);
+                        soft31_pre_in_menu=avr->data[in_menu_addr];
+                        soft31_pre_sample=1;
+                    }
+                    if(soft31_pre_sample&&!soft31_mode_changed&&
+                       read_u16(avr,soft31_table+10u*20u+4u)!=soft31_pre_mode){
+                        soft31_mode_changed=1;
+                        soft31_mode_change_in_menu=avr->data[in_menu_addr];
+                    }
+                    if(read_u16(avr,menu_addr)==8&&avr->data[in_action_addr])
+                        soft31_save_seen=1;
+                    if(soft31_fresh){
+                        if(!soft31_new_low&&elapsed>=
+                           (avr_cycle_count_t)(soft31_slow?7800u:3900u)*clock/1000u){
+                            soft31_ext.value&=(uint8_t)~0x20u;
+                            if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft31_ext))return 2;
+                            avr_raise_irq(soft31_d5,0);soft31_new_low=1;
+                        }
+                        if(soft31_new_low&&!soft31_new_high&&elapsed>=
+                           (avr_cycle_count_t)(soft31_slow?8100u:4100u)*clock/1000u){
+                            soft31_ext.value|=0x20u;
+                            if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft31_ext))return 2;
+                            avr_raise_irq(soft31_d5,1);soft31_new_high=1;
+                        }
+                    }
+                    while(soft31_uart_sent<12u&&elapsed>=low_at+
+                        (avr_cycle_count_t)soft31_uart_sent*1042u*(clock/1000000u)){
+                        static const char rx[]="x\n@2|x\n@2|x\n";
+                        avr_raise_irq(uart_input,(uint8_t)rx[soft31_uart_sent++]);
+                    }
+                }
                 if(soft26){
                     const avr_cycle_count_t elapsed=avr->cycle-soft08_start;
                     if(soft27){
@@ -749,7 +864,8 @@ int main(int argc, char **argv) {
                     if(elapsed>=(avr_cycle_count_t)6000*clock/1000u)break;
                 } else if(soft24){
                     if(avr->cycle>=soft08_start+(avr_cycle_count_t)(soft30?1700:soft28?1200:soft26?900:soft25?800:100)*clock/1000)break;
-                } else if(avr->cycle >= soft08_start+(avr_cycle_count_t)4400*clock/1000)break;
+                } else if(avr->cycle >= soft08_start+
+                   (avr_cycle_count_t)(soft31_slow?9000:4400)*clock/1000)break;
             }
         }
         /* Harmless delimiter bytes; no START frame or motor operation is sent. */
@@ -792,6 +908,11 @@ int main(int argc, char **argv) {
             if(soft26&&!soft26_first_step&&step_high&&!soft24_old_step)
                 soft26_first_step=avr->cycle;
             soft24_old_step=step_high;
+        }
+        if(soft31){
+            const int step_high=(avr->data[0x2b]&(1u<<7))!=0;
+            if(step_high&&!soft31_old_step)soft31_steps++;
+            soft31_old_step=step_high;
         }
         for (unsigned i = 0; i < 5; i++) if (avr->pc == vector_pc[i]) observed[i]++;
         if(soft21&&preentry_sent&&!soft21_first_rx_cycle&&avr->pc==vector_pc[2])
@@ -866,6 +987,17 @@ int main(int argc, char **argv) {
             FILE *reboot_record=fopen(argv[18],"wb");
             if(!reboot_record || fwrite(ee_after,1,1024,reboot_record)!=1024 ||
                fclose(reboot_record))return 2;
+            if(soft31_reboot){
+                printf("SOFT31_REBOOT_RESULT ready=%u boot=%u saved_mode=%u "
+                    "menu=%u in_menu=%u in_action=%u rng=%u started=%u "
+                    "step_high=%u eeprom_changed=%lu timer1=%lu heap_gap=%u\n",
+                    avr->data[lcd_ready_address],avr->data[boot_addr],
+                    read_u16(avr,soft31_table+10u*20u+4u),read_u16(avr,menu_addr),
+                    avr->data[in_menu_addr],avr->data[in_action_addr],
+                    avr->data[soft24_rng_addr],avr->data[soft31_started],
+                    (unsigned)((avr->data[0x2b]&(1u<<7))!=0),different,
+                    observed[0],min_heap_gap);
+            }
             if(soft28){
                 if(soft30){
                     printf("SOFT30_MODE_RESULT case=%s switched=%d initial_mode=%u final_mode=%u "
@@ -967,6 +1099,25 @@ int main(int argc, char **argv) {
         if(soft08 && !soft24) {
             FILE *record=fopen(argv[18],"wb");
             if(!record || fwrite(ee_after,1,1024,record)!=1024 || fclose(record))return 2;
+            if(soft31){
+                printf("SOFT31_ENCODER_RESULT scenario=%s events=%d/%d "
+                    "menu=%u in_menu=%u in_action=%u pre_mode=%u pre_pending=%u "
+                    "pre_in_menu=%u mode_changed=%d changed_in_menu=%u final_mode=%u "
+                    "mode_seen=%u save_seen=%d d5_low=%d d5_high=%d "
+                    "fresh_low=%d fresh_high=%d pending=%u started=%u rng=%u "
+                    "steps=%lu uart_sent=%u uart_rx=%lu timer1=%lu twi=%lu "
+                    "eeprom_changed=%lu heap_gap=%u\n",
+                    soft31_name,soft08_event_index+1,event_count,
+                    read_u16(avr,menu_addr),avr->data[in_menu_addr],
+                    avr->data[in_action_addr],soft31_pre_mode,soft31_pre_pending,
+                    soft31_pre_in_menu,soft31_mode_changed,soft31_mode_change_in_menu,
+                    read_u16(avr,soft31_table+10u*20u+4u),avr->data[soft31_mode],
+                    soft31_save_seen,soft31_low,soft31_high,
+                    soft31_new_low,soft31_new_high,
+                    avr->data[soft31_pending],avr->data[soft31_started],
+                    avr->data[soft31_rng],soft31_steps,soft31_uart_sent,
+                    observed[2],observed[0],observed[4],different,min_heap_gap);
+            }
             printf("SOFT08_RESULT events_completed=%d events_total=%d menu=%u in_menu=%u in_action=%u boot=%u slot_a_commit=%u slot_b_commit=%u eeprom_changed=%lu instructions=%lu cycles=%llu\n",
               soft08_event_index+1,event_count,read_u16(avr,menu_addr),avr->data[in_menu_addr],avr->data[in_action_addr],avr->data[boot_addr],ee_after[109],ee_after[141],different,step,(unsigned long long)avr->cycle);
             printf("SOFT08_EEPROM_WINDOW change_batches=%u first_step=%lu last_step=%lu twi_first=%lu twi_last=%lu timer1_first=%lu timer1_last=%lu uart_rx_first=%lu uart_rx_last=%lu\n",
