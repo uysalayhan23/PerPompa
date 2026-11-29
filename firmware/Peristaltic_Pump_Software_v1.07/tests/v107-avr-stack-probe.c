@@ -147,9 +147,10 @@ int main(int argc, char **argv) {
         return 2;
     }
     int soft09 = argc == 20;
-    /* SOFT-24 deliberately observes a fresh AVR boot without UI/USB/Remote
-     * START. Input EEPROM images are synthetic interruptions, not brownouts. */
-    int soft24 = argc == 19 && !strcmp(argv[11],"--soft24-reboot");
+    /* SOFT-24/25 use source-generated synthetic EEPROM interruption images;
+     * neither mode models real power cuts, contact bounce or EEPE busy time. */
+    int soft25 = argc == 19 && !strcmp(argv[11],"--soft25-remote");
+    int soft24 = argc == 19 && (!strcmp(argv[11],"--soft24-reboot")||soft25);
     int soft22 = argc == 19 && !strcmp(argv[11],"--soft22-boundary");
     int soft21 = argc == 19 && (!strcmp(argv[11],"--soft21-boundary") || soft22);
     int soft20 = argc == 19 && (!strcmp(argv[11],"--soft20-stale") || soft21);
@@ -209,9 +210,16 @@ int main(int argc, char **argv) {
     avr_irq_t *enc_a=soft08 ? avr_io_getirq(avr,AVR_IOCTL_IOPORT_GETIRQ('D'),4) : NULL;
     avr_irq_t *enc_b=soft08 ? avr_io_getirq(avr,AVR_IOCTL_IOPORT_GETIRQ('D'),3) : NULL;
     avr_irq_t *enc_btn=soft08 ? avr_io_getirq(avr,AVR_IOCTL_IOPORT_GETIRQ('D'),2) : NULL;
+    avr_irq_t *soft25_d5=soft25 ? avr_io_getirq(avr,AVR_IOCTL_IOPORT_GETIRQ('D'),5):NULL;
+    avr_ioport_external_t soft25_ext={.name='D',.mask=0x3c,.value=0x1c};
     if(soft08) {
         if(!enc_a||!enc_b||!enc_btn)return 2;
         avr_raise_irq(enc_a,1);avr_raise_irq(enc_b,1);avr_raise_irq(enc_btn,1);
+    }
+    if(soft25){
+        if(!soft25_d5||avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft25_ext))return 2;
+        /* Drive LOW before setup() executes INPUT_PULLUP/digitalRead(D5). */
+        avr_raise_irq(soft25_d5,0);
     }
 
     avr_irq_t *uart_input = avr_io_getirq(avr, AVR_IOCTL_UART_GETIRQ('0'), UART_IRQ_INPUT);
@@ -273,6 +281,13 @@ int main(int argc, char **argv) {
     const uint16_t soft24_remote_addr=soft24&&soft24_remote_text?
         (uint16_t)read_number(soft24_remote_text,2047u):0;
     if(soft24&&(!soft24_rng_addr||!soft24_usb_addr||!soft24_remote_addr))return 2;
+    const char *soft25_started_text=getenv("PERPOMPA_SOFT25_STARTED_ADDR");
+    const char *soft25_stable_text=getenv("PERPOMPA_SOFT25_STABLE_ADDR");
+    const uint16_t soft25_started_addr=soft25&&soft25_started_text?
+        (uint16_t)read_number(soft25_started_text,2047u):0;
+    const uint16_t soft25_stable_addr=soft25&&soft25_stable_text?
+        (uint16_t)read_number(soft25_stable_text,2047u):0;
+    if(soft25&&(!soft25_started_addr||!soft25_stable_addr))return 2;
 
     /* One fresh encoder detent after Save exits, then Clicked to open USB.
      * This makes pre-entry UART replay observable in actual compiled firmware. */
@@ -361,6 +376,17 @@ int main(int argc, char **argv) {
     int soft20_old_step=0;
     unsigned long soft24_step_rises=0;
     int soft24_old_step=0;
+    /* Steps: 90ms boot LOW, 190ms after a <30ms HIGH glitch, 250ms stable
+     * released HIGH, 305ms LOW-before-debounce, 350ms new LOW START,
+     * 410ms HIGH STOP, 580ms second START, 750ms second STOP. The second
+     * LOW lasts 200ms to cover the 8MHz virtual-LCD repaint latency. */
+    const unsigned soft25_checks_ms[]={90,190,250,305,350,410,580,750};
+    const unsigned soft25_events_ms[]={100,115,200,280,360,450,650};
+    const uint8_t soft25_events_value[]={1,0,1,0,1,0,1};
+    unsigned soft25_next_event=0,soft25_next_check=0;
+    unsigned long soft25_steps[8]={0};
+    uint8_t soft25_armed[8]={0},soft25_started[8]={0},soft25_action[8]={0};
+    uint8_t soft25_rng[8]={0},soft25_stable[8]={0};
     unsigned soft20_rx_at_eepe=0,soft20_timer_at_eepe=0;
     struct Soft23EepEvent {uint16_t addr;uint8_t byte;avr_cycle_count_t cycle;};
     struct Soft23EepEvent soft23_eep[64];
@@ -383,6 +409,27 @@ int main(int argc, char **argv) {
                 printf("SOFT08_START cycle=%llu menu=%u boot=%u\n",(unsigned long long)soft08_start,read_u16(avr,menu_addr),avr->data[boot_addr]);
             }
             if(soft08_start) {
+                if(soft25){
+                    const avr_cycle_count_t elapsed=avr->cycle-soft08_start;
+                    while(soft25_next_event<7&&elapsed>=
+                        (avr_cycle_count_t)soft25_events_ms[soft25_next_event]*clock/1000){
+                        const unsigned state=soft25_events_value[soft25_next_event++];
+                        if(state)soft25_ext.value|=0x20u;
+                        else soft25_ext.value&=(uint8_t)~0x20u;
+                        if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&soft25_ext))return 2;
+                        avr_raise_irq(soft25_d5,state);
+                    }
+                    while(soft25_next_check<8&&elapsed>=
+                        (avr_cycle_count_t)soft25_checks_ms[soft25_next_check]*clock/1000){
+                        const unsigned i=soft25_next_check++;
+                        soft25_steps[i]=soft24_step_rises;
+                        soft25_armed[i]=avr->data[soft24_remote_addr];
+                        soft25_started[i]=avr->data[soft25_started_addr];
+                        soft25_action[i]=avr->data[in_action_addr];
+                        soft25_rng[i]=avr->data[soft24_rng_addr];
+                        soft25_stable[i]=avr->data[soft25_stable_addr];
+                    }
+                }
                 if(soft22&&soft22_wrap&&soft21_target&&!soft22_wrap_done){
                     /* Test-only SRAM clock setup: simulate millis() reaching
                      * UINT32_MAX during the actual USB entry quarantine. */
@@ -474,9 +521,7 @@ int main(int argc, char **argv) {
                     }
                     if(elapsed>=(avr_cycle_count_t)6000*clock/1000u)break;
                 } else if(soft24){
-                    /* Let setup complete and observe 100 ms of normal loop
-                     * execution with no valid START input. */
-                    if(avr->cycle>=soft08_start+(avr_cycle_count_t)100*clock/1000)break;
+                    if(avr->cycle>=soft08_start+(avr_cycle_count_t)(soft25?800:100)*clock/1000)break;
                 } else if(avr->cycle >= soft08_start+(avr_cycle_count_t)4400*clock/1000)break;
             }
         }
@@ -588,6 +633,20 @@ int main(int argc, char **argv) {
             FILE *reboot_record=fopen(argv[18],"wb");
             if(!reboot_record || fwrite(ee_after,1,1024,reboot_record)!=1024 ||
                fclose(reboot_record))return 2;
+            if(soft25){
+                printf("SOFT25_REMOTE_RESULT ready=%u boot=%u cal=%u checks=%u events=%u eeprom_changed=%lu timer1=%lu step_high=%u usb=%u",
+                    avr->data[lcd_ready_address],avr->data[boot_addr],
+                    read_u16(avr,menu_addr+7u*20u+4u),soft25_next_check,
+                    soft25_next_event,different,observed[0],
+                    (unsigned)((avr->data[0x2b]&(1u<<7))!=0),
+                    avr->data[soft24_usb_addr]);
+                for(unsigned i=0;i<8;i++)printf(" c%u=%lu,%u,%u,%u,%u,%u",i,
+                    soft25_steps[i],soft25_armed[i],soft25_started[i],
+                    soft25_action[i],soft25_rng[i],soft25_stable[i]);
+                putchar('\n');
+                avr_terminate(avr);
+                return 0;
+            }
             /* AVR ATmega328P ABI: menu has twelve 20-byte items, value is
              * its 16-bit field at offset four. The gate validates its size. */
             printf("SOFT24_REBOOT_RESULT ready=%u boot=%u cal=%u steps=%lu rng=%u usb=%u action=%u remote_armed=%u step_high=%u eeprom_changed=%lu timer1=%lu\n",
