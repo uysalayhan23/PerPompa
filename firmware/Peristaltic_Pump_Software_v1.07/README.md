@@ -2,6 +2,12 @@
 
 **POL-02 (28 Kasım 2026, kullanıcı onaylı):** Aktif çalışma klasörü **v1.07**; dondurulmuş **v1.06'nın hiçbir dosyası (belgeler dahil) değiştirilmez**. v1.06, başlangıç `aa40a04f5563f0be61523bcac6c2e8daca1d5cce` commit'inin **29 dosya/blob** durumuna geri alınmış korunmuş referanstır. v1.05 korunmuş önceki referans, v1.04 arşivdir.
 
+## SOFT-24 — Güncel sınırlı AVR yeniden-boot kanıtı (29 Kasım 2026)
+
+Kaynak `.ino` Git blob **`672d765a13068990efdd24f160602e41d6deea8f`** ve donmuş v1.06 **29/29** dosyası değişmedi. [SOFT-24 kapısı](tests/v107-p004-soft24-gate.cjs), gerçek `Store`/`Gate` algoritmasından üretilen 38 sentetik EEPROM kesinti görüntüsünü 8/16 MHz için derlenmiş ATmega328P ELF'lerine yeniden-boot'ta enjekte etti: **38/38 AVR_SIM PASS; yanlış STEP/RNG/USB START 0; boot sırasında EEPROM değişimi 0**; 28 `kNewReady`, 8 `kLocked`, 2 `kLegacyNeedsReview` eşleşti. Güncel kaynak native **264/264 PASS**, negatif-mutant **48/48 yakalandı**; fiziksel `NOT_RUN`, `RELEASE_BLOCKED`.
+
+**Derleyici kanıt ayrımı:** Yeni AVR ikilileri Arduino CLI 1.6.0, AVR Core 1.8.8 ve sabit kütüphane kaynaklarıyla, fakat **alternatif AVR-GCC 7.3.0** ile derlendi. Boyutlar 16/8 MHz **27238/27234 FLASH**, **1376 SRAM / 672 statik boş**; **tarihsel resmî Arduino-GCC FLASH SHA çiftiyle eşleşmez**. Bu yüzden `OFFICIAL_PINNED_FLASH_RECHECK=REVIEW/NOT_RUN`; eski test kanıtı yeni PASS sayılmaz. Fiziksel EEPE busy, güç kesintisi, brownout, motor STOP, PLC Remote ve G01–G10 **NOT_RUN**. Tek sonraki iş **SOFT-25**: gerçek AVR D5 boot LOW/yeniden geçerli START yolları ve resmî sabit derleyici SHA kontrolü. Ayrıntılar [ortak görev defterinde](V107_TASKS.md) ve [AVR kabul kaydında](AVR_ACCEPTANCE.md); GitHub Actions/branch kullanılmadı.
+
 ## Güncel v1.07 kaynağı ve donmuş v1.06
 
 - **Aktif Arduino sketch:** [Peristaltic_Pump_Software_v1.07.ino](Peristaltic_Pump_Software_v1.07.ino), **SOFT-21 sonrası güncel Git blob `672d765a13068990efdd24f160602e41d6deea8f`**. SOFT-20 `a56fcf3115a188f523cb06fe47e207b6c41326de`, SOFT-18/SOFT-19 `cac6a6388dce0f35472159e4e82e1d4ffa21a2af`, SOFT-14R/SOFT-17 `47eb6bfe5ac265771249f363426494f2e589dfa6`, SOFT-10 öncesi `42ee8972a71a08c810d5e67ef7ab039053ba32a6` ve SOFT-09 `cd270a9d0652d272970cc9d5fa791946990a355f` **tarihsel karşılaştırma kaynaklarıdır**. v1.07 ilk açıldığında [donmuş v1.06 .ino](../Peristaltic_Pump_Software_v1.06/Peristaltic_Pump_Software_v1.06.ino) ile aynıydı (`957f963c1d4f59a04f18a896e9f6c92890061a49`); **artık bu iki sketch aynı değildir**. v1.06'nın özgün kaynağı ve 29 dosyasının tamamı korunur.
