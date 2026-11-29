@@ -164,6 +164,31 @@ int main(int argc, char** argv) {
     Serial.inject("x");tick();
     check(hostStepRises == 1 && !usb_start && !rng_running,
           "STOP after a newly accepted START leaves safe idle");
+  } else if (test == "usb_entry_rollover") {
+    boot(true, true);
+    hostMs = UINT32_MAX-2u; // test-only 32-bit millis() rollover setup
+    menu_number_1=9;
+    encoder->button=ClickEncoder::Clicked;
+    loop();
+    check(in_action && usbEntryGuardActive &&
+          (uint32_t)usbEntryGuardStartMs==UINT32_MAX-2u,
+          "USB entry arms on the last milliseconds before wrap");
+    hostMs=UINT32_MAX-1u;
+    Serial.inject(usbPumpFrame());loop();
+    check(usbEntryGuardActive && !usb_start && hostStepRises==0,
+          "an old START is dropped before millis wraps");
+    hostMs=0;loop();
+    check(usbEntryGuardActive && !usb_start && hostStepRises==0,
+          "guard holds for less than five modular milliseconds");
+    hostMs=2;loop();
+    check(!usbEntryGuardActive && !usb_start && hostStepRises==0,
+          "guard releases at five elapsed modular milliseconds");
+    Serial.inject(usbPumpFrame());loop();
+    check(usb_start && rng_running && hostStepRises==1,
+          "post-rollover fresh START is accepted");
+    Serial.inject("x");loop();
+    check(!usb_start && !rng_running && hostStepRises==1,
+          "post-rollover STOP safely clears motor state");
   } else if (test == "usb_stop") {
     boot(true, true);
     menu_number_1 = 9;

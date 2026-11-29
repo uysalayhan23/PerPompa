@@ -119,6 +119,15 @@ static unsigned long read_number(const char *arg, unsigned long maximum) {
 static uint16_t read_u16(const avr_t *avr, uint16_t address) {
     return (uint16_t)avr->data[address] | ((uint16_t)avr->data[address + 1] << 8);
 }
+static uint32_t read_u32(const avr_t *avr, uint16_t address) {
+    return (uint32_t)avr->data[address] |
+        ((uint32_t)avr->data[address+1] << 8) |
+        ((uint32_t)avr->data[address+2] << 16) |
+        ((uint32_t)avr->data[address+3] << 24);
+}
+static void write_u32(avr_t *avr, uint16_t address, uint32_t value) {
+    for (unsigned i = 0; i < 4; i++) avr->data[address+i]=(uint8_t)(value>>(i*8));
+}
 
 /* SOFT-20: valid CRC V2 UART frame, queued only while local EEPROM Save is
  * active and USB mode is closed. This is a model input, not an electrical UART. */
@@ -138,7 +147,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     int soft09 = argc == 20;
-    int soft21 = argc == 19 && !strcmp(argv[11],"--soft21-boundary");
+    int soft22 = argc == 19 && !strcmp(argv[11],"--soft22-boundary");
+    int soft21 = argc == 19 && (!strcmp(argv[11],"--soft21-boundary") || soft22);
     int soft20 = argc == 19 && (!strcmp(argv[11],"--soft20-stale") || soft21);
     int soft08 = argc == 19 || soft09;
     int use_virtual_lcd = argc == 13 || soft08;
@@ -285,8 +295,43 @@ int main(int argc, char **argv) {
     const char *soft21_lead_text=getenv("PERPOMPA_SOFT21_LEAD_US");
     const unsigned soft21_lead=soft21&&soft21_lead_text?
         (unsigned)read_number(soft21_lead_text,6000u):0;
-    if(soft21&&soft21_target&&(!soft21_lead||
+    if(soft21&&!soft22&&soft21_target&&(!soft21_lead||
         soft21_target<(avr_cycle_count_t)soft21_lead*(clock/1000000u)))return 2;
+    const char *soft22_offset_text=getenv("PERPOMPA_SOFT22_OFFSET_US");
+    char *soft22_end=NULL;
+    long soft22_offset=soft22&&soft22_offset_text?
+        strtol(soft22_offset_text,&soft22_end,10):0;
+    if(soft22&&soft21_target&&(!soft22_offset_text ||
+        !soft22_end || *soft22_end || soft22_offset < -3000 || soft22_offset > 50000 ||
+        (int64_t)soft21_target+(int64_t)soft22_offset*(clock/1000000u)<1))return 2;
+    const int soft22_wrap=soft22&&getenv("PERPOMPA_SOFT22_TIMER0_WRAP")!=NULL;
+    const char *soft22_millis_text=getenv("PERPOMPA_SOFT22_TIMER0_MILLIS_ADDR");
+    const char *soft22_guard_text=getenv("PERPOMPA_SOFT22_GUARD_ADDR");
+    const char *soft22_start_text=getenv("PERPOMPA_SOFT22_GUARD_START_ADDR");
+    const uint16_t soft22_millis_addr=soft22&&soft22_millis_text?
+        (uint16_t)read_number(soft22_millis_text,2043u):0;
+    const uint16_t soft22_guard_addr=soft22&&soft22_guard_text?
+        (uint16_t)read_number(soft22_guard_text,2047u):0;
+    const uint16_t soft22_start_addr=soft22&&soft22_start_text?
+        (uint16_t)read_number(soft22_start_text,2043u):0;
+    if(soft22&&(!soft22_millis_addr||!soft22_guard_addr||!soft22_start_addr))return 2;
+    const int soft22_fault=soft22&&getenv("PERPOMPA_SOFT22_TWI_FAULT")!=NULL;
+    const char *soft22_val_text=getenv("PERPOMPA_SOFT22_TWI_VAL_ADDR");
+    const char *soft22_cache_text=getenv("PERPOMPA_SOFT22_TWI_CACHE_ADDR");
+    const char *soft22_stop_text=getenv("PERPOMPA_SOFT22_TWI_STOP_PC");
+    const char *soft22_timeout_text=getenv("PERPOMPA_SOFT22_TWI_TIMEOUT_PC");
+    const uint16_t soft22_val=soft22_fault&&soft22_val_text?
+        (uint16_t)read_number(soft22_val_text,2047u):0;
+    const uint16_t soft22_cache=soft22_fault&&soft22_cache_text?
+        (uint16_t)read_number(soft22_cache_text,2047u):0;
+    const uint32_t soft22_stop=soft22_fault&&soft22_stop_text?
+        (uint32_t)read_number(soft22_stop_text,32767u):0;
+    const uint32_t soft22_timeout=soft22_fault&&soft22_timeout_text?
+        (uint32_t)read_number(soft22_timeout_text,32767u):0;
+    const char *soft22_fault_us_text=getenv("PERPOMPA_SOFT22_FAULT_AT_US");
+    const unsigned long soft22_fault_us=soft22_fault&&soft22_fault_us_text?
+        read_number(soft22_fault_us_text,7000u):1000u;
+    if(soft22_fault&&(!soft22_val||!soft22_cache||!soft22_stop||!soft22_timeout))return 2;
     const char *pump_payload="@2|p|1000|0";
     char pump_frame[40];
     int pump_frame_len=snprintf(pump_frame,sizeof(pump_frame),"%s|%04X\n",
@@ -301,6 +346,14 @@ int main(int argc, char **argv) {
     unsigned soft20_rx_at_eepe=0,soft20_timer_at_eepe=0;
     avr_cycle_count_t soft21_entry_cycle=0,soft21_first_input_cycle=0;
     avr_cycle_count_t soft21_first_rx_cycle=0;
+    avr_cycle_count_t soft22_arm_cycle=0,soft22_disarm_cycle=0;
+    uint32_t soft22_arm_ms=0,soft22_disarm_ms=0,soft22_preset=0;
+    int soft22_wrap_done=0;
+    unsigned long soft22_arm_timer1=0,soft22_arm_twi=0;
+    unsigned long soft22_disarm_timer1=0,soft22_disarm_twi=0;
+    int soft22_fault_refresh=0,soft22_fault_active=0,soft22_fault_timeout_hit=0;
+    unsigned long soft22_fault_wait_hits=0;
+    avr_cycle_count_t soft22_fault_start=0,soft22_fault_end=0;
 
     for (; step < limit && avr->state == cpu_Running; step++) {
         if (soft08) {
@@ -309,6 +362,15 @@ int main(int argc, char **argv) {
                 printf("SOFT08_START cycle=%llu menu=%u boot=%u\n",(unsigned long long)soft08_start,read_u16(avr,menu_addr),avr->data[boot_addr]);
             }
             if(soft08_start) {
+                if(soft22&&soft22_wrap&&soft21_target&&!soft22_wrap_done){
+                    /* Test-only SRAM clock setup: simulate millis() reaching
+                     * UINT32_MAX during the actual USB entry quarantine. */
+                    if(soft21_target<=soft08_start)return 2;
+                    uint32_t to_entry=(uint32_t)((soft21_target-soft08_start)*1000/clock);
+                    soft22_preset=UINT32_MAX-to_entry-5u;
+                    write_u32(avr,soft22_millis_addr,soft22_preset);
+                    soft22_wrap_done=1;
+                }
                 while(soft08_event_index+1<event_count &&
                   avr->cycle >= soft08_start + (avr_cycle_count_t)events[soft08_event_index+1].ms * clock / 1000) {
                     const struct Soft08Event *ev=&events[++soft08_event_index];
@@ -317,6 +379,38 @@ int main(int argc, char **argv) {
                 int m=read_u16(avr,menu_addr), im=avr->data[in_menu_addr], ia=avr->data[in_action_addr];
                 if(soft21&&!soft21_entry_cycle&&m==9&&ia==1)
                     soft21_entry_cycle=avr->cycle;
+                if(soft22&&soft21_entry_cycle){
+                    if(!soft22_arm_cycle&&avr->data[soft22_guard_addr]){
+                        soft22_arm_cycle=avr->cycle;
+                        soft22_arm_ms=read_u32(avr,soft22_start_addr);
+                        soft22_arm_timer1=observed[0];soft22_arm_twi=observed[4];
+                    } else if(soft22_arm_cycle&&!soft22_disarm_cycle&&
+                              !avr->data[soft22_guard_addr]){
+                        soft22_disarm_cycle=avr->cycle;
+                        soft22_disarm_ms=read_u32(avr,soft22_millis_addr);
+                        soft22_disarm_timer1=observed[0];soft22_disarm_twi=observed[4];
+                    }
+                }
+                if(soft22_fault&&soft22_arm_cycle&&!soft22_fault_refresh&&
+                    avr->cycle>=soft22_arm_cycle+(avr_cycle_count_t)soft22_fault_us*(clock/1000000u)){
+                    avr->data[soft22_cache]=0;
+                    avr->data[soft22_val]=1;
+                    soft22_fault_refresh=1;
+                }
+                if(soft22_fault&&soft22_fault_refresh&&!soft22_fault_timeout_hit){
+                    if(avr->pc==soft22_timeout){
+                        soft22_fault_timeout_hit=1;
+                        soft22_fault_end=avr->cycle;
+                        soft22_fault_active=0;
+                    } else if(avr->pc==soft22_stop+0x2au){
+                        soft22_fault_wait_hits++;
+                        if(!soft22_fault_active){
+                            soft22_fault_active=1;
+                            soft22_fault_start=avr->cycle;
+                        }
+                    }
+                    if(soft22_fault_active)avr->data[0xbcu]|=0x10u;
+                }
                 if((m!=previous_menu||im!=previous_in_menu||ia!=previous_action) && step%250==0) {
                     printf("SOFT08_MENU step=%lu ms=%llu menu=%d in_menu=%d in_action=%d boot=%u\n",
                     step,(unsigned long long)((avr->cycle-soft08_start)*1000/clock),m,im,ia,avr->data[boot_addr]);
@@ -326,9 +420,12 @@ int main(int argc, char **argv) {
                     const avr_cycle_count_t elapsed=avr->cycle-soft08_start;
                     const avr_cycle_count_t per_us=clock/1000000u;
                     if(soft21&&soft21_target){
+                        const avr_cycle_count_t first_input=soft22?
+                            (avr_cycle_count_t)((int64_t)soft21_target+
+                                (int64_t)soft22_offset*(int64_t)per_us):
+                            soft21_target-(avr_cycle_count_t)soft21_lead*per_us;
                         while(preentry_sent<(unsigned)pump_frame_len&&
-                            avr->cycle>=soft21_target-
-                                (avr_cycle_count_t)soft21_lead*per_us+
+                            avr->cycle>=first_input+
                                 (avr_cycle_count_t)preentry_sent*1042u*per_us){
                             if(!preentry_sent)soft21_first_input_cycle=avr->cycle;
                             avr_raise_irq(uart_input,(uint8_t)pump_frame[preentry_sent++]);
@@ -472,6 +569,18 @@ int main(int argc, char **argv) {
                     (unsigned long long)soft21_first_input_cycle,
                     (unsigned long long)soft21_first_rx_cycle,
                     soft21_lead,(unsigned long long)soft21_target);
+                if(soft22)printf("SOFT22_GUARD_RESULT arm_cycle=%llu disarm_cycle=%llu arm_ms=%u disarm_ms=%u millis_wrap=%d preset_ms=%u offset_us=%ld\n",
+                    (unsigned long long)soft22_arm_cycle,
+                    (unsigned long long)soft22_disarm_cycle,
+                    soft22_arm_ms,soft22_disarm_ms,soft22_wrap_done,
+                    soft22_preset,soft22_offset);
+                if(soft22)printf("SOFT22_IRQ_RESULT guard_timer1=%lu guard_twi=%lu fault_refresh=%d fault_wait_hits=%lu fault_timeout_hit=%d fault_mask_us=%llu\n",
+                    soft22_disarm_timer1-soft22_arm_timer1,
+                    soft22_disarm_twi-soft22_arm_twi,
+                    soft22_fault_refresh,soft22_fault_wait_hits,
+                    soft22_fault_timeout_hit,
+                    (unsigned long long)(soft22_fault_end>soft22_fault_start?
+                        (soft22_fault_end-soft22_fault_start)*1000000/clock:0));
             }
             if(soft09) printf("SOFT09_FINE_TIMING phase_ms=%u fine_start_step=%lu first_byte_step=%lu last_byte_step=%lu first_byte_cycle=%llu last_byte_cycle=%llu byte_transitions=%u byte_changes=%u twi_between_bytes=%lu timer1_between_bytes=%lu twi_last_before_first_cycle=%llu twi_first_after_last_cycle=%llu\n",
               phase_ms,fine_start_step,fine_first_step,fine_last_step,
