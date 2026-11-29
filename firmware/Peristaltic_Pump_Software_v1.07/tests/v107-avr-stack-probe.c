@@ -150,6 +150,7 @@ int main(int argc, char **argv) {
     /* SOFT-24/25 use source-generated synthetic EEPROM interruption images;
      * neither mode models real power cuts, contact bounce or EEPE busy time. */
     int soft26 = argc == 19 && !strcmp(argv[11],"--soft26-stop");
+    int soft27 = soft26 && getenv("PERPOMPA_SOFT27_CONCURRENT") != NULL;
     int soft25 = argc == 19 && (!strcmp(argv[11],"--soft25-remote")||soft26);
     int soft24 = argc == 19 && (!strcmp(argv[11],"--soft24-reboot")||soft25);
     int soft22 = argc == 19 && !strcmp(argv[11],"--soft22-boundary");
@@ -297,6 +298,20 @@ int main(int argc, char **argv) {
     const uint16_t soft26_millis_addr=soft26&&soft26_millis_text?
         (uint16_t)read_number(soft26_millis_text,2043u):0;
     if(soft26&&(!soft26_stop_ms||soft26_stop_ms<=200||!soft26_millis_addr))return 2;
+    const char *soft27_twi_val=getenv("PERPOMPA_SOFT27_TWI_VAL_ADDR");
+    const char *soft27_twi_cache=getenv("PERPOMPA_SOFT27_TWI_CACHE_ADDR");
+    const char *soft27_twi_stop=getenv("PERPOMPA_SOFT27_TWI_STOP_PC");
+    const char *soft27_twi_timeout=getenv("PERPOMPA_SOFT27_TWI_TIMEOUT_PC");
+    const uint16_t soft27_val_addr=soft27&&soft27_twi_val?
+        (uint16_t)read_number(soft27_twi_val,2047u):0;
+    const uint16_t soft27_cache_addr=soft27&&soft27_twi_cache?
+        (uint16_t)read_number(soft27_twi_cache,2047u):0;
+    const uint32_t soft27_stop_pc=soft27&&soft27_twi_stop?
+        (uint32_t)read_number(soft27_twi_stop,32767u):0;
+    const uint32_t soft27_timeout_pc=soft27&&soft27_twi_timeout?
+        (uint32_t)read_number(soft27_twi_timeout,32767u):0;
+    if(soft27&&(!soft27_val_addr||!soft27_cache_addr||!soft27_stop_pc||
+                !soft27_timeout_pc||soft26_stop_ms<210))return 2;
 
     /* One fresh encoder detent after Save exits, then Clicked to open USB.
      * This makes pre-entry UART replay observable in actual compiled firmware. */
@@ -405,6 +420,10 @@ int main(int argc, char **argv) {
     int soft26_old_started=0;
     unsigned long soft26_step_at_release=0,soft26_step_at_stop=0;
     unsigned long soft26_twi_at_release=0,soft26_twi_at_stop=0;
+    unsigned soft27_uart_sent=0,soft27_fault_refresh=0;
+    unsigned soft27_fault_wait_hits=0,soft27_fault_timeout_hit=0;
+    int soft27_fault_active=0;
+    unsigned long soft27_uart_at_release=0,soft27_uart_at_stop=0;
     int soft26_action_at_release=0,soft26_started_at_release=0;
     uint32_t soft26_millis_at_release=0,soft26_millis_at_stop=0;
     unsigned soft20_rx_at_eepe=0,soft20_timer_at_eepe=0;
@@ -431,6 +450,21 @@ int main(int argc, char **argv) {
             if(soft08_start) {
                 if(soft26){
                     const avr_cycle_count_t elapsed=avr->cycle-soft08_start;
+                    if(soft27){
+                        const avr_cycle_count_t start_at=
+                            (avr_cycle_count_t)(soft26_stop_ms-6u)*clock/1000u;
+                        const avr_cycle_count_t char_cycles=(avr_cycle_count_t)1042u*clock/1000000u;
+                        while(soft27_uart_sent<12u&&elapsed>=
+                              start_at+soft27_uart_sent*char_cycles){
+                            static const char rx[]="x\n@2|x\n@2|x\n";
+                            avr_raise_irq(uart_input,(uint8_t)rx[soft27_uart_sent++]);
+                        }
+                        if(!soft27_fault_refresh&&elapsed>=start_at){
+                            avr->data[soft27_cache_addr]=0;
+                            avr->data[soft27_val_addr]=1;
+                            soft27_fault_refresh=1;
+                        }
+                    }
                     if(!soft26_clock_preset){
                         if(soft26_wrap)write_u32(avr,soft26_millis_addr,
                             UINT32_MAX-soft26_stop_ms+5u);
@@ -454,6 +488,7 @@ int main(int argc, char **argv) {
                         soft26_release_cycle=avr->cycle;
                         soft26_step_at_release=soft24_step_rises;
                         soft26_twi_at_release=observed[4];
+                        soft27_uart_at_release=observed[2];
                         soft26_action_at_release=avr->data[in_action_addr];
                         soft26_started_at_release=avr->data[soft25_started_addr];
                         soft26_millis_at_release=read_u32(avr,soft26_millis_addr);
@@ -473,6 +508,7 @@ int main(int argc, char **argv) {
                         soft26_stopped_cycle=avr->cycle;
                         soft26_step_at_stop=soft24_step_rises;
                         soft26_twi_at_stop=observed[4];
+                        soft27_uart_at_stop=observed[2];
                         soft26_millis_at_stop=read_u32(avr,soft26_millis_addr);
                     }
                 } else if(soft25){
@@ -495,6 +531,16 @@ int main(int argc, char **argv) {
                         soft25_rng[i]=avr->data[soft24_rng_addr];
                         soft25_stable[i]=avr->data[soft25_stable_addr];
                     }
+                }
+                if(soft27&&soft27_fault_refresh&&!soft27_fault_timeout_hit){
+                    if(avr->pc==soft27_timeout_pc){
+                        soft27_fault_timeout_hit=1;
+                        soft27_fault_active=0;
+                    }else if(avr->pc==soft27_stop_pc+0x2au){
+                        soft27_fault_wait_hits++;
+                        soft27_fault_active=1;
+                    }
+                    if(soft27_fault_active)avr->data[0xbcu]|=0x10u;
                 }
                 if(soft22&&soft22_wrap&&soft21_target&&!soft22_wrap_done){
                     /* Test-only SRAM clock setup: simulate millis() reaching
@@ -727,6 +773,11 @@ int main(int argc, char **argv) {
                     avr->data[soft25_stable_addr],
                     (unsigned)((avr->data[0x2b]&(1u<<7))!=0),
                     avr->data[soft24_usb_addr],different,observed[0]);
+                if(soft27)printf("SOFT27_CONCURRENT_RESULT uart_sent=%u uart_rx=%lu uart_at_release=%lu uart_at_stop=%lu twi_at_release=%lu twi_at_stop=%lu twi_final=%lu fault_refresh=%u fault_wait_hits=%u fault_timeout_hit=%u\n",
+                    soft27_uart_sent,observed[2],soft27_uart_at_release,
+                    soft27_uart_at_stop,soft26_twi_at_release,
+                    soft26_twi_at_stop,observed[4],soft27_fault_refresh,
+                    soft27_fault_wait_hits,soft27_fault_timeout_hit);
                 avr_terminate(avr);return 0;
             }
             if(soft25){
