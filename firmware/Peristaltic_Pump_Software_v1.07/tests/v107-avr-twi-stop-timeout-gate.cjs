@@ -10,7 +10,7 @@ const cp=require('node:child_process');
 const crypto=require('node:crypto');
 const active=path.resolve(__dirname,'..');
 const frozen=path.resolve(active,'..','Peristaltic_Pump_Software_v1.06');
-const currentSha='cac6a6388dce0f35472159e4e82e1d4ffa21a2af';
+const currentSha='a56fcf3115a188f523cb06fe47e207b6c41326de';
 const frozenSha='957f963c1d4f59a04f18a896e9f6c92890061a49';
 const simSha='13d4ed32433ad7a37bb757b7e0f7dbb5373396c0';
 const headers={
@@ -22,11 +22,11 @@ const headers={
  'v2-parser.h':'1933e7f86d9fc8a4aff4d6c2ac6e2e5714ceafe8'
 };
 const profiles=[
- {tag:'16MHz',hz:16000000,newLen:27052,
-  newSha:'69ee40249306f56741bc5219ec6e6d9eae8d20fd719d6246cf4f1246e8e1b79f',
+ {tag:'16MHz',hz:16000000,newLen:27114,
+  newSha:'a2d5181cb5432fc8ae8bff72acd28853f7842fd7df53336c491e84611de43726',
   oldLen:27020,oldSha:'7ddfe428ca8363980ecf25eb7c02eec539146e11a15650577486241f838aab10'},
- {tag:'8MHz',hz:8000000,newLen:27048,
-  newSha:'fec3682e05ad72eeed5194513aae300af883ed5249eefb9ed1c569f27594ae5f',
+ {tag:'8MHz',hz:8000000,newLen:27110,
+  newSha:'a8a81b4d36ac1da2b549cdadc0248d248c74b0bbb9f42851c987cfa8a9167606',
   oldLen:27016,oldSha:'a1d15c884db4f8a6ae5588961537e7e1fb9793ae5dd68da22cbc9dd232f451ab'}
 ];
 function check(v,s){if(!v)throw Error(s);}

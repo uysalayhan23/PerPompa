@@ -122,6 +122,27 @@ int main(int argc, char** argv) {
     tick();
     check(hostStepRises == 1 && !in_action && !rng_running, "local STOP adds no step");
     check(hostPins[7] == LOW && hostPins[A0] == LOW, "local STOP outputs idle");
+  } else if (test == "usb_stale_after_save") {
+    boot(true, true);
+    menu_number_1 = 8;
+    in_action = true;
+    Serial.inject(usbPumpFrame()); // arrives during a non-USB EEPROM save
+    tick(); // actual case 8 save and exit; UART RX remains unread
+    check(!in_action && !usb_start && !rng_running && hostStepRises == 0,
+          "non-USB save remains motor idle");
+    check(Serial.available() > 0, "pre-USB UART frame was buffered while saving");
+    menu_number_1 = 9; // operator navigates from Save Settings to USB
+    encoder->button = ClickEncoder::Clicked; // fresh click opens USB action
+    tick();
+    check(hostStepRises == 0 && !usb_start && !rng_running,
+          "USB entry must not replay pre-entry UART START");
+    Serial.inject(usbPumpFrame()); // genuinely new command after USB entry
+    tick();
+    check(hostStepRises == 1 && usb_start && rng_running,
+          "fresh post-entry UART START must remain accepted");
+    Serial.inject("x");tick();
+    check(hostStepRises == 1 && !usb_start && !rng_running,
+          "fresh post-entry STOP returns to safe idle");
   } else if (test == "usb_stop") {
     boot(true, true);
     menu_number_1 = 9;

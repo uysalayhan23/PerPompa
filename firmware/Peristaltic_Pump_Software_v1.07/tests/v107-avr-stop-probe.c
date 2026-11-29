@@ -187,6 +187,9 @@ int main(int argc,char **argv) {
   const int usb_budget_mode=!strncmp(mode,"usb_budget_",11);
   const int usb_irq_mode=!strncmp(mode,"usb_irq_",8);
   const int usb_wire_mode=!strncmp(mode,"usb_wire_",9);
+  // Only the pinned, OLD SOFT-14R negative ELF may replay the original
+  // pre-USB RX timeline. Current firmware tests must always start after entry.
+  const int historic_usb_start=getenv("PERPOMPA_SOFT14R_HISTORIC_UART_TIMELINE")?1000:1150;
   if(strcmp(mode,"local")&&strcmp(mode,"remote")&&strcmp(mode,"remote_only")&&
      strcmp(mode,"remote_fresh")&&strcmp(mode,"usb")&&
      strcmp(mode,"usb_roll_valid")&&strcmp(mode,"usb_roll_faststop")&&
@@ -274,8 +277,10 @@ int main(int argc,char **argv) {
     navigate(200,9);button(650);
     const int slow=strcmp(mode,"usb_wire_white_fast")!=0&&
                    strcmp(mode,"usb_wire_stop_fast")!=0;
-    if(slow)serial_pump_payload(1000,3,"@2|p|79|0");
-    else serial_pump(1000);
+    /* USB Clicked is recognized around 1048 ms. Source SOFT-20 intentionally
+     * drops any RX data buffered BEFORE that boundary; start after entry. */
+    if(slow)serial_pump_payload(1150,3,"@2|p|79|0");
+    else serial_pump(1150);
     const uint32_t begin_us=1230000u+(uint32_t)phase*7350u;
     const int isolated=!strncmp(mode,"usb_wire_stop_",14);
     if(isolated)add_wire(begin_us,'x');
@@ -287,11 +292,13 @@ int main(int argc,char **argv) {
     }
     serial_pump(1900);stop_ms=2360+offset;add(stop_ms,UART,'x');
   } else if(usb_irq_mode) {
-    navigate(200,9);button(650);serial_pump(1000);
+    navigate(200,9);button(650);serial_pump(1150);
     const int silent=!strncmp(mode,"usb_irq_silent",14);
     const int pace=mode[silent?14:12]-'0';
     if(pace<0||pace>3)return 2;
-    const int burst_start=1230+phase*7;
+    // Silent-STOP probes sample motor activity 150 ms before STOP; keep that
+    // sample after the now-explicit, post-entry START (1150 ms).
+    const int burst_start=(silent?1350:1230)+phase*7;
     for(int i=0;i<96;i++)add(burst_start+i*pace,UART,silent?' ':'z');
     if(silent) {
       stop_ms=burst_start+96*pace+1;
@@ -301,14 +308,14 @@ int main(int argc,char **argv) {
       serial_pump(1900);stop_ms=2360+offset;add(stop_ms,UART,'x');
     }
   } else if(usb_budget_mode) {
-    navigate(200,9);button(650);serial_pump(1000);
+    navigate(200,9);button(650);serial_pump(1150);
     serial_pump(1720);stop_ms=2300+offset;add(stop_ms,UART,'x');
   } else if(usb_roll_mode) {
     navigate(200,9);button(650);
     if(!strcmp(mode,"usb_roll_valid")) {
-      serial_pump(1000);stop_ms=1820+offset;add(stop_ms,UART,'x');
+      serial_pump(historic_usb_start);stop_ms=1820+offset;add(stop_ms,UART,'x');
     } else if(!strcmp(mode,"usb_roll_faststop")) {
-      serial_pump(1000);stop_ms=1080+phase*5;add(stop_ms,UART,'x');
+      serial_pump(historic_usb_start);stop_ms=1250+phase*5;add(stop_ms,UART,'x');
     } else if(!strcmp(mode,"usb_roll_timeout")||
               !strcmp(mode,"usb_roll_timeout_only")) {
       serial_text(1000,"@2|p|1000|0|",3);
@@ -316,7 +323,7 @@ int main(int argc,char **argv) {
       if(strcmp(mode,"usb_roll_timeout_only"))serial_pump(1720);
       stop_ms=2300+offset;add(stop_ms,UART,'x');
     } else if(!strcmp(mode,"usb_roll_reset")) {
-      serial_pump(1000);
+      serial_pump(historic_usb_start);
       serial_text(1300,"@2|p|",3); /* pending frame cancels running pump */
       add(1350,UART,'x'); /* immediate reset of incomplete frame */
       serial_pump(1720);
@@ -327,7 +334,7 @@ int main(int argc,char **argv) {
       stop_ms=2300+offset;add(stop_ms,UART,'x');
     }
   } else {
-    navigate(200,9);button(650);serial_pump(1000);
+    navigate(200,9);button(650);serial_pump(1150);
     button(1700);add(1800+offset,UART,'x');stop_ms=1800+offset;
   }
   qsort(events,(size_t)event_count,sizeof(events[0]),compare_events);

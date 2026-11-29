@@ -11,7 +11,7 @@ const target = path.resolve(__dirname, '..');
 const sketchFile = path.join(target, 'Peristaltic_Pump_Software_v1.07.ino');
 const bytes = fs.readFileSync(sketchFile);
 const sha = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-const sourceSha = 'cac6a6388dce0f35472159e4e82e1d4ffa21a2af';
+const sourceSha = 'a56fcf3115a188f523cb06fe47e207b6c41326de';
 if (sha !== sourceSha) {
   console.error('SOURCE_CHANGED: v1.07 source SHA gate BLOCKED', sha);
   process.exit(2);
@@ -25,7 +25,7 @@ const prototypes = [...raw.matchAll(/^(?:void|boolean|bool|int8_t|long|int)\s+([
 const cases = [
   'locked_idle', 'hw_locked', 'ready_idle', 'witness_damaged', 'partial_slot',
   'lcd_fail_closed', 'local_stop',
-  'usb_stop', 'usb_bad_crc', 'usb_trailing_data', 'usb_stop_same_batch',
+  'usb_stop', 'usb_stale_after_save', 'usb_bad_crc', 'usb_trailing_data', 'usb_stop_same_batch',
   'usb_zero_rate', 'usb_overflow', 'usb_budget_31', 'usb_budget_32',
   'usb_budget_33', 'usb_budget_63', 'usb_budget_stop_order', 'usb_budget_fresh',
   'usb_budget_whitespace',
@@ -35,6 +35,12 @@ const cases = [
   'remote_dose_hold_latch', 'remote_dose_hw_inhibit', 'dose_finish'
 ];
 const mutations = [
+  {
+    name: 'USB_STALE_PREENTRY_RX_REPLAY',
+    before: 'while (Serial.available()) (void)Serial.read();',
+    after: 'while (false && Serial.available()) (void)Serial.read();',
+    caughtBy: 'usb_stale_after_save'
+  },
   {
     name: 'UART_BUDGET_OFF_BY_ONE',
     before: 'uint8_t budget=32;',

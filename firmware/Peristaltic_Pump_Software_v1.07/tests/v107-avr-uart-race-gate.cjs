@@ -10,7 +10,7 @@ const crypto=require('node:crypto');
 const cp=require('node:child_process');
 const repoActive=path.resolve(__dirname,'..');
 const frozen=path.resolve(repoActive,'..','Peristaltic_Pump_Software_v1.06');
-const candidateBlob='cac6a6388dce0f35472159e4e82e1d4ffa21a2af';
+const candidateBlob='a56fcf3115a188f523cb06fe47e207b6c41326de';
 const frozenBlob='957f963c1d4f59a04f18a896e9f6c92890061a49';
 const simavrSha='13d4ed32433ad7a37bb757b7e0f7dbb5373396c0';
 const headers={
@@ -22,10 +22,10 @@ const headers={
   'v2-parser.h':'1933e7f86d9fc8a4aff4d6c2ac6e2e5714ceafe8'
 };
 const profiles=[
-  {tag:'16MHz',clock:16000000,flash:27052,
-    flashSha:'69ee40249306f56741bc5219ec6e6d9eae8d20fd719d6246cf4f1246e8e1b79f'},
-  {tag:'8MHz',clock:8000000,flash:27048,
-    flashSha:'fec3682e05ad72eeed5194513aae300af883ed5249eefb9ed1c569f27594ae5f'}
+  {tag:'16MHz',clock:16000000,flash:27114,
+    flashSha:'a2d5181cb5432fc8ae8bff72acd28853f7842fd7df53336c491e84611de43726'},
+  {tag:'8MHz',clock:8000000,flash:27110,
+    flashSha:'a8a81b4d36ac1da2b549cdadc0248d248c74b0bbb9f42851c987cfa8a9167606'}
 ];
 const old8Sha='e258f3c1c865e86c257c11b937e7fca8ebdb1841576e17ec747e38c48913b01c';
 const times={
@@ -278,13 +278,15 @@ try {
   let historicalCaught=0,traceCaught=0;
   for(const mode of ['usb_roll_timeout','usb_roll_reset'])for(let phase=0;phase<5;phase++) {
     const target=times[mode][phase];
-    const r=result(run(probe,[...oldArgs,mode,String(phase),oldNamed[6],String(target)]));
+    const r=result(run(probe,[...oldArgs,mode,String(phase),oldNamed[6],String(target)],
+      {PERPOMPA_SOFT14R_HISTORIC_UART_TIMELINE:'1'}));
     if(!accepted(r,mode,phase,target))historicalCaught++;
   }
   for(const mode of ['usb_roll_timeout','usb_roll_reset']) {
     const target=mode==='usb_roll_timeout'?1075:0;
     const args=[...oldArgs,mode,'2',...(target?[oldNamed[6],String(target)]:[])];
     const trace=run(probe,args,{
+      PERPOMPA_SOFT14R_HISTORIC_UART_TIMELINE:'1',
       PERPOMPA_SOFT14R_PARSER_ADDR:symbol(oldSymbols,'usbParser'),
       PERPOMPA_SOFT14R_DROP_ADDR:symbol(oldSymbols,'usbDropUntilEmpty')});
     if(/SOFT14R_DROP ms=\d+ pc=0x[0-9a-f]+ flag=1 parser_n=0 active=0 head=\d+ tail=\d+/.test(trace))

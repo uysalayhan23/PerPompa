@@ -11,7 +11,7 @@ const crypto=require('node:crypto');
 const cp=require('node:child_process');
 const active=path.resolve(__dirname,'..');
 const frozen=path.resolve(active,'..','Peristaltic_Pump_Software_v1.06');
-const sourceSha='cac6a6388dce0f35472159e4e82e1d4ffa21a2af';
+const sourceSha='a56fcf3115a188f523cb06fe47e207b6c41326de';
 const frozenSha='957f963c1d4f59a04f18a896e9f6c92890061a49';
 const simSha='13d4ed32433ad7a37bb757b7e0f7dbb5373396c0';
 const headers={
@@ -23,8 +23,8 @@ const headers={
  'v2-parser.h':'1933e7f86d9fc8a4aff4d6c2ac6e2e5714ceafe8'
 };
 const profiles=[
- {name:'16MHz',cpu:16000000,length:27052,sha:'69ee40249306f56741bc5219ec6e6d9eae8d20fd719d6246cf4f1246e8e1b79f'},
- {name:'8MHz',cpu:8000000,length:27048,sha:'fec3682e05ad72eeed5194513aae300af883ed5249eefb9ed1c569f27594ae5f'}
+ {name:'16MHz',cpu:16000000,length:27114,sha:'a2d5181cb5432fc8ae8bff72acd28853f7842fd7df53336c491e84611de43726'},
+ {name:'8MHz',cpu:8000000,length:27110,sha:'a8a81b4d36ac1da2b549cdadc0248d248c74b0bbb9f42851c987cfa8a9167606'}
 ];
 function check(ok,what){if(!ok)throw Error(what);}
 function sha256(b){return crypto.createHash('sha256').update(b).digest('hex');}

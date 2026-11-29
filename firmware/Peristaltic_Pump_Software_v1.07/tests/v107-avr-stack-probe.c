@@ -120,6 +120,17 @@ static uint16_t read_u16(const avr_t *avr, uint16_t address) {
     return (uint16_t)avr->data[address] | ((uint16_t)avr->data[address + 1] << 8);
 }
 
+/* SOFT-20: valid CRC V2 UART frame, queued only while local EEPROM Save is
+ * active and USB mode is closed. This is a model input, not an electrical UART. */
+static uint16_t soft20_crc(const char *s) {
+    uint16_t c=0xffff;
+    for(;*s;s++){
+        c^=(uint16_t)(uint8_t)*s<<8;
+        for(unsigned b=0;b<8;b++)c=(c&0x8000)?(uint16_t)((c<<1)^0x1021):(uint16_t)(c<<1);
+    }
+    return c;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--self-test")) return classifier_self_test();
     if (argc != 11 && argc != 13 && argc != 19 && argc != 20) {
@@ -127,10 +138,12 @@ int main(int argc, char **argv) {
         return 2;
     }
     int soft09 = argc == 20;
+    int soft20 = argc == 19 && !strcmp(argv[11],"--soft20-stale");
     int soft08 = argc == 19 || soft09;
     int use_virtual_lcd = argc == 13 || soft08;
     if (soft09 && strcmp(argv[11],"--soft09-timing"))return 2;
-    if (soft08 && !soft09 && strcmp(argv[11], "--soft08-menu") && strcmp(argv[11],"--soft08-no-save"))return 2;
+    if (soft08 && !soft09 && strcmp(argv[11], "--soft08-menu") &&
+        strcmp(argv[11],"--soft08-no-save") && !soft20)return 2;
     if (use_virtual_lcd && !soft08 && strcmp(argv[11], "--virtual-lcd") &&
         strcmp(argv[11], "--virtual-lcd-nack")) return 2;
     if (classifier_self_test()) return 2;
@@ -217,7 +230,7 @@ int main(int argc, char **argv) {
     /* Pin-level operator action sequence: Cal menu, edit one notch, exit,
        Save Settings. Every edge goes via simavr D2/D3/D4 GPIO input IRQ. */
     struct Soft08Event {uint16_t ms;int a,b,btn;};
-    struct Soft08Event events[45];
+    struct Soft08Event events[60];
     int event_count=0;
     int a=1,b=1;
     for(int segment=0;segment<3;segment++) {
@@ -234,6 +247,46 @@ int main(int argc, char **argv) {
         events[event_count++]=(struct Soft08Event){(uint16_t)(pressed+100),a,b,1};
     }
     if(soft08 && !strcmp(argv[11],"--soft08-no-save"))event_count-=2;
+
+    /* One fresh encoder detent after Save exits, then Clicked to open USB.
+     * This makes pre-entry UART replay observable in actual compiled firmware. */
+    if(soft20){
+        for(int k=0;k<4;k++){
+            int phase=(k%4+1)%4;
+            a=(phase==0||phase==1)?1:0;
+            b=(phase==0||phase==3)?1:0;
+            events[event_count++]=(struct Soft08Event){(uint16_t)(4300+k*8),a,b,1};
+        }
+        events[event_count++]=(struct Soft08Event){4450,a,b,0};
+        events[event_count++]=(struct Soft08Event){4550,a,b,1};
+    }
+    const char *soft20_pc_text=getenv("PERPOMPA_SOFT20_EEPE_PC");
+    const uint32_t soft20_eepe_pc=soft20&&soft20_pc_text?
+       (uint32_t)read_number(soft20_pc_text,32767u):0;
+    const char *soft20_phase_text=getenv("PERPOMPA_SOFT20_PHASE_US");
+    const unsigned soft20_phase_us=soft20&&soft20_phase_text?
+       (unsigned)read_number(soft20_phase_text,8000u):0;
+    if(soft20&&!soft20_eepe_pc)return 2;
+    const char *soft20_usb_text=getenv("PERPOMPA_SOFT20_USB_ADDR");
+    const uint16_t soft20_usb_addr=soft20&&soft20_usb_text?
+        (uint16_t)read_number(soft20_usb_text,2047u):0;
+    if(soft20&&!soft20_usb_addr)return 2;
+    const char *soft20_rng_text=getenv("PERPOMPA_SOFT20_RNG_ADDR");
+    const uint16_t soft20_rng_addr=soft20&&soft20_rng_text?
+        (uint16_t)read_number(soft20_rng_text,2047u):0;
+    if(soft20&&!soft20_rng_addr)return 2;
+    const char *pump_payload="@2|p|1000|0";
+    char pump_frame[40];
+    int pump_frame_len=snprintf(pump_frame,sizeof(pump_frame),"%s|%04X\n",
+       pump_payload,soft20_crc(pump_payload));
+    if(pump_frame_len<1||pump_frame_len>=(int)sizeof(pump_frame))return 2;
+    unsigned preentry_sent=0,fresh_sent=0,soft20_eepe_count=0;
+    avr_cycle_count_t soft20_first_eepe=0;
+    int fresh_stop_sent=0,prefresh_sampled=0;
+    unsigned pre_fresh_usb=0,pre_fresh_step=0;
+    unsigned long soft20_step_rises=0;
+    int soft20_old_step=0;
+    unsigned soft20_rx_at_eepe=0,soft20_timer_at_eepe=0;
 
     for (; step < limit && avr->state == cpu_Running; step++) {
         if (soft08) {
@@ -253,21 +306,59 @@ int main(int argc, char **argv) {
                     step,(unsigned long long)((avr->cycle-soft08_start)*1000/clock),m,im,ia,avr->data[boot_addr]);
                     previous_menu=m;previous_in_menu=im;previous_action=ia;
                 }
-                if(avr->cycle >= soft08_start + (avr_cycle_count_t)4400 * clock/1000) break;
+                if(soft20){
+                    const avr_cycle_count_t elapsed=avr->cycle-soft08_start;
+                    const avr_cycle_count_t per_us=clock/1000000u;
+                    if(soft20_first_eepe){
+                        while(preentry_sent<(unsigned)pump_frame_len&&
+                            avr->cycle>=soft20_first_eepe+
+                              (soft20_phase_us+preentry_sent*1042u)*per_us){
+                            avr_raise_irq(uart_input,(uint8_t)pump_frame[preentry_sent++]);
+                        }
+                    }
+                    if(elapsed>=(avr_cycle_count_t)5000*clock/1000u&&
+                        !prefresh_sampled){
+                        pre_fresh_usb=avr->data[soft20_usb_addr];
+                        pre_fresh_step=soft20_step_rises;
+                        prefresh_sampled=1;
+                    }
+                    while(fresh_sent<(unsigned)pump_frame_len&&
+                          elapsed>=(avr_cycle_count_t)5150*clock/1000u+
+                          (avr_cycle_count_t)fresh_sent*1042u*per_us){
+                        avr_raise_irq(uart_input,(uint8_t)pump_frame[fresh_sent++]);
+                    }
+                    if(!fresh_stop_sent&&elapsed>=(avr_cycle_count_t)5700*clock/1000u){
+                        avr_raise_irq(uart_input,'x');fresh_stop_sent=1;
+                    }
+                    if(elapsed>=(avr_cycle_count_t)6000*clock/1000u)break;
+                } else if(avr->cycle >= soft08_start+(avr_cycle_count_t)4400*clock/1000)break;
             }
         }
         /* Harmless delimiter bytes; no START frame or motor operation is sent. */
-        if (step >= 100000u && (step - 100000u) % 10000u == 0 && injected < 20) {
+        if (!soft20 && step >= 100000u && (step - 100000u) % 10000u == 0 && injected < 20) {
             avr_raise_irq(uart_input, (uint32_t)'\n');
             injected++;
         }
         uint32_t pc_before = avr->pc;
+        if(soft20&&pc_before==soft20_eepe_pc){
+            soft20_eepe_count++;
+            if(!soft20_first_eepe){
+                soft20_first_eepe=avr->cycle;
+                soft20_rx_at_eepe=(unsigned)observed[2];
+                soft20_timer_at_eepe=(unsigned)observed[0];
+            }
+        }
         if (pc_before+1 >= (uint32_t)length) { fputs("PC_OUT_OF_CODE\n",stderr); return 2; }
         uint16_t instruction = (uint16_t)avr->flash[pc_before] | ((uint16_t)avr->flash[pc_before+1] << 8);
         /* Force the simavr execution fast-path to stop after this instruction.
          * Timers/interrupts may then fire before the next observation. */
         avr->run_cycle_count = 0;
         avr_run(avr);
+        if(soft20){
+            const int step_high=(avr->data[0x2b]&(1u<<7))!=0;
+            if(step_high&&!soft20_old_step)soft20_step_rises++;
+            soft20_old_step=step_high;
+        }
         for (unsigned i = 0; i < 5; i++) if (avr->pc == vector_pc[i]) observed[i]++;
         if(soft09 && avr->pc == vector_pc[4]) {
             last_twi_cycle=avr->cycle;
@@ -342,6 +433,15 @@ int main(int argc, char **argv) {
               soft08_event_index+1,event_count,read_u16(avr,menu_addr),avr->data[in_menu_addr],avr->data[in_action_addr],avr->data[boot_addr],ee_after[109],ee_after[141],different,step,(unsigned long long)avr->cycle);
             printf("SOFT08_EEPROM_WINDOW change_batches=%u first_step=%lu last_step=%lu twi_first=%lu twi_last=%lu timer1_first=%lu timer1_last=%lu uart_rx_first=%lu uart_rx_last=%lu\n",
               eeprom_change_batches,eeprom_first_step,eeprom_last_step,first_twi,last_twi,first_timer1,last_timer1,first_uart_rx,last_uart_rx);
+            if(soft20){
+                printf("SOFT20_STALE_RESULT eepe_count=%u first_eepe_cycle=%llu preentry_sent=%u fresh_sent=%u fresh_stop_sent=%d prefresh_sampled=%d pre_fresh_usb=%u pre_fresh_steps=%u total_steps=%lu final_usb=%u final_rng=%u final_step=%u uart_rx_at_write=%u uart_rx_end=%lu timer1_at_write=%u timer1_end=%lu\n",
+                  soft20_eepe_count,(unsigned long long)soft20_first_eepe,
+                  preentry_sent,fresh_sent,fresh_stop_sent,prefresh_sampled,
+                  pre_fresh_usb,pre_fresh_step,soft20_step_rises,
+                  avr->data[soft20_usb_addr],avr->data[soft20_rng_addr],
+                  (avr->data[0x2b]&(1u<<7))!=0,
+                  soft20_rx_at_eepe,observed[2],soft20_timer_at_eepe,observed[0]);
+            }
             if(soft09) printf("SOFT09_FINE_TIMING phase_ms=%u fine_start_step=%lu first_byte_step=%lu last_byte_step=%lu first_byte_cycle=%llu last_byte_cycle=%llu byte_transitions=%u byte_changes=%u twi_between_bytes=%lu timer1_between_bytes=%lu twi_last_before_first_cycle=%llu twi_first_after_last_cycle=%llu\n",
               phase_ms,fine_start_step,fine_first_step,fine_last_step,
               (unsigned long long)fine_first_cycle,(unsigned long long)fine_last_cycle,

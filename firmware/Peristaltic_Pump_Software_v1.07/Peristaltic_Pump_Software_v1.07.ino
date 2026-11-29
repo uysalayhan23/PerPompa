@@ -369,6 +369,15 @@ if (b == ClickEncoder::Clicked && menu_number_1 == 0 && !in_action &&
         if(menu[menu_number_1].type == ACTION){ // if action type
           in_action=!in_action;
           step_counter= 0;
+          if (menu_number_1 == 9 && in_action) {
+            // An RX frame buffered during Save Settings is not a new USB command.
+            // Serial.flush() drains TX, so explicitly discard pre-entry RX bytes.
+            while (Serial.available()) (void)Serial.read();
+            usbParser.reset();
+            usbDropUntilEmpty=false;
+            hwForceIdle();
+            inChar=0;
+          }
         }
         
         if (in_action == true ||in_menu ==true){ //menu entered
