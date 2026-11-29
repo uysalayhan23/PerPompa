@@ -28,6 +28,7 @@ const cases = [
   'usb_stop', 'usb_bad_crc', 'usb_trailing_data', 'usb_stop_same_batch',
   'usb_zero_rate', 'usb_overflow', 'usb_budget_31', 'usb_budget_32',
   'usb_budget_33', 'usb_budget_63', 'usb_budget_stop_order', 'usb_budget_fresh',
+  'usb_budget_whitespace',
   'usb_irq_window_race', 'usb_timeout',
   'remote_boot_low', 'remote_pulse_stop', 'remote_debounce',
   'remote_hold_stress', 'usb_sequence_stress', 'remote_stale_click',

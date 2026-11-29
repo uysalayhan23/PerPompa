@@ -236,6 +236,25 @@ int main(int argc, char** argv) {
     tick();
     check(!usb_start && !rng_running && hostStepRises == 2,
           "fresh command still honors explicit STOP");
+  } else if (test == "usb_budget_whitespace") {
+    boot(true, true);
+    menu_number_1 = 9;
+    in_action = true;
+    Serial.inject(usbPumpFrame());
+    tick();
+    check(hostStepRises == 1 && usb_start, "pump running before white-space RX backlog");
+    // Parser deliberately ignores whitespace when no frame is active. A
+    // 63-byte backlog in the *software RX ring*, unlike bytes lost before
+    // that ring by hardware/simulator overrun, must still fail closed.
+    Serial.inject(std::string(63,' '));
+    tick();
+    check(usbDropUntilEmpty && !usb_start && !rng_running &&
+          hostStepRises == 1 && Serial.available() == 31,
+          "white-space RX backlog triggers budget fail-closed, not parser reject");
+    tick();
+    check(!usbDropUntilEmpty && Serial.available() == 0 &&
+          hostStepRises == 1 && hostPins[7] == LOW,
+          "discarded white-space backlog adds no STEP");
   } else if (test == "usb_irq_window_race") {
     boot(true, true);
     menu_number_1 = 9;
