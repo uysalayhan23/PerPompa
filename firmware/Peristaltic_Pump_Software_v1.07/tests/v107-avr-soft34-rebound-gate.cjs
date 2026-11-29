@@ -91,8 +91,14 @@ try{
      "(n('steps')===0)",'SOFT32_NO_PREMATURE_STEP');
    }
   }
+  /* Nested legacy oracles invoke avr-objdump by name. Keep the official
+   * AVR toolchain on PATH when the caller supplies the pinned avr-objcopy. */
+  const tool=process.env.PERPOMPA_AVR_OBJCOPY;
+  const childPath=tool&&path.isAbsolute(tool)?
+   path.dirname(tool)+path.delimiter+(process.env.PATH||''):process.env.PATH;
   const r=cp.spawnSync(process.execPath,['-e',bootstrap,file,...images],{
-   input:code,encoding:'utf8',timeout:750000,maxBuffer:8*1024*1024,env:process.env
+   input:code,encoding:'utf8',timeout:750000,maxBuffer:8*1024*1024,
+   env:{...process.env,PATH:childPath}
   });
   check(!r.error&&r.status===0&&r.stdout.includes(gate.marker),
    `REBOUND_FAILED_${gate.name} STATUS=${r.status} `+
