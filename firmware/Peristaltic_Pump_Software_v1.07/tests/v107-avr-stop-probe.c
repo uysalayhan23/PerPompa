@@ -47,6 +47,12 @@ static uint32_t dword(const avr_t *a,uint16_t addr) {
 enum {ENC_A=0,ENC_B,ENC_BTN,REMOTE,UART};
 typedef struct {int ms;uint8_t kind,value;} Event;
 static Event events[270];static int event_count;
+typedef struct {uint32_t us;uint8_t value;} WireEvent;
+static WireEvent wire_events[110];static int wire_count;
+static void add_wire(uint32_t us,int value) {
+  if(wire_count>=110){fputs("WIRE_EVENT_OVERFLOW\n",stderr);exit(2);}
+  wire_events[wire_count++]=(WireEvent){us,(uint8_t)value};
+}
 static void add(int ms,int kind,int val) {
   if(event_count>=270){fputs("EVENT_OVERFLOW\n",stderr);exit(2);}
   events[event_count++]=(Event){ms,(uint8_t)kind,(uint8_t)val};
@@ -116,6 +122,7 @@ int main(int argc,char **argv) {
   const int usb_roll_mode=!strncmp(mode,"usb_roll_",9);
   const int usb_budget_mode=!strncmp(mode,"usb_budget_",11);
   const int usb_irq_mode=!strncmp(mode,"usb_irq_",8);
+  const int usb_wire_mode=!strncmp(mode,"usb_wire_",9);
   if(strcmp(mode,"local")&&strcmp(mode,"remote")&&strcmp(mode,"remote_only")&&
      strcmp(mode,"remote_fresh")&&strcmp(mode,"usb")&&
      strcmp(mode,"usb_roll_valid")&&strcmp(mode,"usb_roll_faststop")&&
@@ -127,6 +134,9 @@ int main(int argc,char **argv) {
      strcmp(mode,"usb_irq_pace0")&&strcmp(mode,"usb_irq_pace1")&&
      strcmp(mode,"usb_irq_pace2")&&strcmp(mode,"usb_irq_pace3")&&
      strcmp(mode,"usb_irq_silent0")&&strcmp(mode,"usb_irq_silent3")&&
+     strcmp(mode,"usb_wire_white_fast")&&strcmp(mode,"usb_wire_white_slow")&&
+     strcmp(mode,"usb_wire_junk_slow")&&
+     strcmp(mode,"usb_wire_stop_fast")&&strcmp(mode,"usb_wire_stop_slow")&&
      strcmp(mode,"dose_hold_idle")&&strcmp(mode,"dose_hold_stale")&&
      strcmp(mode,"dose_hold_fresh")&&strcmp(mode,"dose_hold_reclose")&&
      strcmp(mode,"dose_pulse_reclose")&&strcmp(mode,"dose_remote_overlap")&&
@@ -156,7 +166,7 @@ int main(int argc,char **argv) {
   avr_irq_t *uart=avr_io_getirq(avr,AVR_IOCTL_UART_GETIRQ('0'),UART_IRQ_INPUT);
   if(!uart||!gpio[0]||!gpio[1]||!gpio[2]||!gpio[3])return 2;
   UartFlow uart_flow={0};
-  if(usb_irq_mode) {
+  if(usb_irq_mode||usb_wire_mode) {
     avr_irq_t *xoff=avr_io_getirq(avr,AVR_IOCTL_UART_GETIRQ('0'),UART_IRQ_OUT_XOFF);
     avr_irq_t *xon=avr_io_getirq(avr,AVR_IOCTL_UART_GETIRQ('0'),UART_IRQ_OUT_XON);
     if(!xoff||!xon)return 2;
@@ -196,6 +206,22 @@ int main(int argc,char **argv) {
     if(strcmp(mode,"remote_only"))button(1480);
     add(1580+offset,REMOTE,1);stop_ms=1580+offset;
     if(!strcmp(mode,"remote_fresh"))button(2250);
+  } else if(usb_wire_mode) {
+    navigate(200,9);button(650);
+    const int slow=strcmp(mode,"usb_wire_white_fast")!=0&&
+                   strcmp(mode,"usb_wire_stop_fast")!=0;
+    if(slow)serial_pump_payload(1000,3,"@2|p|79|0");
+    else serial_pump(1000);
+    const uint32_t begin_us=1230000u+(uint32_t)phase*7350u;
+    const int isolated=!strncmp(mode,"usb_wire_stop_",14);
+    if(isolated)add_wire(begin_us,'x');
+    else {
+      const int junk=!strcmp(mode,"usb_wire_junk_slow");
+      for(unsigned i=0;i<96;i++)
+        add_wire(begin_us+i*1042u,junk?'z':' ');
+      add_wire(begin_us+96u*1042u,'x');
+    }
+    serial_pump(1900);stop_ms=2360+offset;add(stop_ms,UART,'x');
   } else if(usb_irq_mode) {
     navigate(200,9);button(650);serial_pump(1000);
     const int silent=!strncmp(mode,"usb_irq_silent",14);
@@ -272,12 +298,14 @@ int main(int argc,char **argv) {
    * HardwareSerial RX ring head/tail advance. simavr has its own 64-byte
    * receiver FIFO and XOFF/DOR modeling; this is not a physical baud trace. */
   const char *irq_serial_text=getenv("PERPOMPA_SOFT16_SERIAL_ADDR");
-  const int irq_instrumented=usb_irq_mode&&irq_serial_text;
+  const int irq_instrumented=(usb_irq_mode||usb_wire_mode)&&irq_serial_text;
   const uint16_t irq_serial=irq_instrumented?
     (uint16_t)read_num(irq_serial_text,1930):0;
-  unsigned irq_sent=0,irq_stored=0,irq_read=0,irq_dor_seen=0;
+  unsigned irq_sent=0,irq_stored=0,irq_read=0,irq_dor_seen=0,irq_peak=0;
   unsigned irq_prev_head=0,irq_prev_tail=0;
   int irq_sample_ready=0;
+  int next_wire=0;
+  uint32_t wire_stop_us=0;
   int had_action=0,was_action=0,started_steps=0;
   int inhibit_injected=0;
   int rollover_injected=0;
@@ -336,6 +364,16 @@ int main(int argc,char **argv) {
           if(ev->value)ext.value|=1u<<bit;else ext.value&=~(1u<<bit);
           if(avr_ioctl(avr,AVR_IOCTL_IOPORT_SET_EXTERNAL('D'),&ext))return 2;
           avr_raise_irq(gpio[ev->kind],ev->value);
+        }
+      }
+      if(usb_wire_mode) {
+        const uint64_t elapsed=avr->cycle-start;
+        const uint32_t cycles_per_us=(uint32_t)(fcpu/1000000UL);
+        while(next_wire<wire_count &&
+              elapsed >= (uint64_t)wire_events[next_wire].us*cycles_per_us) {
+          const WireEvent *w=&wire_events[next_wire++];
+          if(w->value=='x')wire_stop_us=w->us;
+          irq_sent++;avr_raise_irq(uart,w->value);
         }
       }
       if(irq_instrumented&&!irq_sample_ready&&ms>=950) {
@@ -456,6 +494,8 @@ int main(int argc,char **argv) {
       if(h>=64||t>=64)return 2;
       irq_stored+=(h+64u-irq_prev_head)%64u;
       irq_read+=(t+64u-irq_prev_tail)%64u;
+      const unsigned occupancy=(h+64u-t)%64u;
+      if(occupancy>irq_peak)irq_peak=occupancy;
       irq_prev_head=h;irq_prev_tail=t;
       if(avr->data[0xc0]&0x08u)irq_dor_seen=1;
     }
@@ -465,7 +505,7 @@ int main(int argc,char **argv) {
   }
   ee.ee=after;if(avr_ioctl(avr,AVR_IOCTL_EEPROM_GET,&ee))return 2;
   unsigned ee_diff=0;for(unsigned i=0;i<1024;i++)if(before[i]!=after[i])ee_diff++;
-  printf("SOFT10_RESULT mode=%s phase=%d events=%d/%d instructions=%lu lcd=%u menu=%u action=%u remote_started=%u usb_start=%u rng=%u rng_port=%u step_port=%u first_action_ms=%lu last_stop_ms=%lu step_rises_at_stop=%lu step_rises=%lu resumes=%u resume_ms=%lu step_rises_at_resume=%lu pre_stop_rises=%lu quiet_rises=%lu end_rises=%lu eeprom_changed=%u i2c_acks=%lu inhibit_injected=%u first_stop_remote_latched=%u first_stop_step_rises=%lu rollover_injected=%d millis_initial=%lu millis_final=%lu rollover_observed_ms=%lu usb_starts=%u usb_stops=%u first_usb_start_ms=%lu last_usb_start_ms=%lu first_usb_stop_ms=%lu last_usb_stop_ms=%lu step_rises_at_first_usb_start=%lu step_rises_at_first_usb_stop=%lu step_rises_at_last_usb_stop=%lu budget_injected=%d budget_rx_size=%d budget_drop_seen=%d budget_drop_cleared=%d budget_stop_offset=%d step_rises_at_second_usb_start=%lu irq_sent=%u irq_stored=%u irq_read=%u irq_dor_seen=%u irq_xoff=%u irq_xon=%u\n",
+  printf("SOFT10_RESULT mode=%s phase=%d events=%d/%d instructions=%lu lcd=%u menu=%u action=%u remote_started=%u usb_start=%u rng=%u rng_port=%u step_port=%u first_action_ms=%lu last_stop_ms=%lu step_rises_at_stop=%lu step_rises=%lu resumes=%u resume_ms=%lu step_rises_at_resume=%lu pre_stop_rises=%lu quiet_rises=%lu end_rises=%lu eeprom_changed=%u i2c_acks=%lu inhibit_injected=%u first_stop_remote_latched=%u first_stop_step_rises=%lu rollover_injected=%d millis_initial=%lu millis_final=%lu rollover_observed_ms=%lu usb_starts=%u usb_stops=%u first_usb_start_ms=%lu last_usb_start_ms=%lu first_usb_stop_ms=%lu last_usb_stop_ms=%lu step_rises_at_first_usb_start=%lu step_rises_at_first_usb_stop=%lu step_rises_at_last_usb_stop=%lu budget_injected=%d budget_rx_size=%d budget_drop_seen=%d budget_drop_cleared=%d budget_stop_offset=%d step_rises_at_second_usb_start=%lu irq_sent=%u irq_stored=%u irq_read=%u irq_dor_seen=%u irq_xoff=%u irq_xon=%u irq_peak=%u wire_events=%d/%d wire_stop_us=%lu\n",
     mode,phase,next_event,event_count,steps,avr->data[lcd_addr],word(avr,menu_addr),
     avr->data[action_addr],avr->data[remote_addr],avr->data[usb_addr],
     avr->data[rng_addr],(avr->data[0x28]&1)!=0,(avr->data[0x2b]&(1<<7))!=0,
@@ -480,7 +520,8 @@ int main(int argc,char **argv) {
     step_rises_at_first_usb_start,step_rises_at_first_usb_stop,step_rises_at_last_usb_stop,
     budget_injected,budget_rx_size,budget_drop_seen,budget_drop_cleared,
     budget_stop_offset,step_rises_at_second_usb_start,
-    irq_sent,irq_stored,irq_read,irq_dor_seen,uart_flow.xoff,uart_flow.xon);
+    irq_sent,irq_stored,irq_read,irq_dor_seen,uart_flow.xoff,uart_flow.xon,
+    irq_peak,next_wire,wire_count,(unsigned long)wire_stop_us);
   if(!start||!had_action||(!started_steps&&!usb_roll_mode)||
       (!dose_mode&&!at_pre_stop&&!usb_roll_mode)||
       ((!at_quiet||!at_end)&&!usb_roll_mode)||
@@ -492,5 +533,7 @@ int main(int argc,char **argv) {
       avr->state!=cpu_Running)return 2;
   if(usb_budget_mode&&(!budget_instrumented||!budget_injected))return 2;
   if(usb_irq_mode&&(!irq_instrumented||!irq_sample_ready))return 2;
+  if(usb_wire_mode&&(!irq_instrumented||!irq_sample_ready||
+     next_wire!=wire_count||!wire_stop_us))return 2;
   return 0;
 }
