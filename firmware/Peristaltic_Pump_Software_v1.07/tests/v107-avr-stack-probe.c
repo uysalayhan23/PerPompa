@@ -461,6 +461,10 @@ int main(int argc, char **argv) {
     const unsigned soft37_uart_us=soft37?
         (unsigned)read_number(getenv("PERPOMPA_SOFT37_UART_US"),650000u):50000u;
     const int soft37_dor=soft37&&getenv("PERPOMPA_SOFT37_DOR_BURST")!=NULL;
+    const char *soft38_udr_text=soft37?getenv("PERPOMPA_SOFT38_UDR_PC"):NULL;
+    const int soft38=soft38_udr_text!=NULL;
+    const uint32_t soft38_udr_pc=soft38?
+        (uint32_t)read_number(soft38_udr_text,32767u):0u;
     const int soft35_fresh=soft35&&getenv("PERPOMPA_SOFT35_FRESH")!=NULL;
     const uint32_t soft35_eeread_pc=soft35&&getenv("PERPOMPA_SOFT35_EEREAD_PC")?
         (uint32_t)read_number(getenv("PERPOMPA_SOFT35_EEREAD_PC"),32767u):0;
@@ -476,6 +480,7 @@ int main(int argc, char **argv) {
     if(soft36_nominal&&soft35_busy_us!=0u)return 2;
     if(soft37&&(!soft37_span_us||soft37_phase_us+soft37_span_us>650000u||
         soft37_uart_us>600000u))return 2;
+    if(soft38&&!soft38_udr_pc)return 2;
     if(soft35&&(!soft35_eeread_pc||!soft35_eewrite_pc))return 2;
     /* SOFT-32 adds opt-in instruction-level faults to the *pin-driven*
      * SOFT-31 operator path. Legacy/historical modes remain untouched. */
@@ -713,6 +718,8 @@ int main(int argc, char **argv) {
     unsigned long soft37_last_twi_observed=0;
     avr_cycle_count_t soft37_first_eepe=0,soft37_last_eepe_end=0;
     avr_cycle_count_t soft37_first_overflow=0;
+    avr_cycle_count_t soft38_input_start[16]={0},soft38_udr_read[32]={0};
+    unsigned soft38_input_count=0,soft38_read_count=0;
     avr_cycle_count_t soft35_fresh_cycle=0;
     unsigned soft35_fresh_low=0,soft35_fresh_high=0;
     unsigned soft35_stale_started=0,soft35_fresh_started=0;
@@ -857,6 +864,8 @@ int main(int argc, char **argv) {
                                       soft36_uart_sent*1042u)*
                                       (clock/1000000u)){
                                 static const char rx[]="x\n@2|x\n@2|x\n";
+                                if(soft38&&soft38_input_count<16u)
+                                    soft38_input_start[soft38_input_count++]=avr->cycle;
                                 avr_raise_irq(uart_input,(uint8_t)rx[soft36_uart_sent++]);
                                 if(soft37&&soft34_stop_active)soft37_uart_sent_during_fault++;
                             }
@@ -1297,6 +1306,9 @@ int main(int argc, char **argv) {
             injected++;
         }
         uint32_t pc_before = avr->pc;
+        if(soft38&&soft35_save_cycle&&pc_before==soft38_udr_pc&&
+           soft38_read_count<32u)
+            soft38_udr_read[soft38_read_count++]=avr->cycle;
         if(soft20&&pc_before==soft20_eepe_pc){
             soft20_eepe_count++;
             if(soft23_trace){
@@ -1642,6 +1654,18 @@ int main(int argc, char **argv) {
                     soft37_uart_sent_during_fault,soft37_rx_during_fault,
                     soft36_overflow_during_eepe,
                     soft34_overflow_seen);
+                if(soft38){
+                    printf("SOFT38_UART_TRACE_RESULT inputs=%u reads=%u starts_us=",
+                        soft38_input_count,soft38_read_count);
+                    for(unsigned j=0;j<soft38_input_count;j++)
+                        printf("%llu,",(unsigned long long)(
+                            (soft38_input_start[j]-soft35_save_cycle)*1000000u/clock));
+                    printf(" reads_us=");
+                    for(unsigned j=0;j<soft38_read_count;j++)
+                        printf("%llu,",(unsigned long long)(
+                            (soft38_udr_read[j]-soft35_save_cycle)*1000000u/clock));
+                    printf("\n");
+                }
             }
             printf("SOFT08_RESULT events_completed=%d events_total=%d menu=%u in_menu=%u in_action=%u boot=%u slot_a_commit=%u slot_b_commit=%u eeprom_changed=%lu instructions=%lu cycles=%llu\n",
               soft08_event_index+1,event_count,read_u16(avr,menu_addr),avr->data[in_menu_addr],avr->data[in_action_addr],avr->data[boot_addr],ee_after[109],ee_after[141],different,step,(unsigned long long)avr->cycle);
