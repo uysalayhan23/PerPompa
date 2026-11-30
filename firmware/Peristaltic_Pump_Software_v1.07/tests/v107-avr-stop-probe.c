@@ -187,6 +187,7 @@ int main(int argc,char **argv) {
   const int usb_budget_mode=!strncmp(mode,"usb_budget_",11);
   const int usb_irq_mode=!strncmp(mode,"usb_irq_",8);
   const int usb_wire_mode=!strncmp(mode,"usb_wire_",9);
+  const int soft40=!strncmp(mode,"usb_wire_s40_",13);
   // Only the pinned, OLD SOFT-14R negative ELF may replay the original
   // pre-USB RX timeline. Current firmware tests must always start after entry.
   const int historic_usb_start=getenv("PERPOMPA_SOFT14R_HISTORIC_UART_TIMELINE")?1000:1150;
@@ -204,6 +205,9 @@ int main(int argc,char **argv) {
      strcmp(mode,"usb_wire_white_fast")&&strcmp(mode,"usb_wire_white_slow")&&
      strcmp(mode,"usb_wire_junk_slow")&&
      strcmp(mode,"usb_wire_stop_fast")&&strcmp(mode,"usb_wire_stop_slow")&&
+     strcmp(mode,"usb_wire_s40_single")&&strcmp(mode,"usb_wire_s40_no_x")&&
+     strcmp(mode,"usb_wire_s40_white_x")&&strcmp(mode,"usb_wire_s40_white_no_x")&&
+     strcmp(mode,"usb_wire_s40_x_first")&&strcmp(mode,"usb_wire_s40_x_last")&&
      strcmp(mode,"dose_hold_idle")&&strcmp(mode,"dose_hold_stale")&&
      strcmp(mode,"dose_hold_fresh")&&strcmp(mode,"dose_hold_reclose")&&
      strcmp(mode,"dose_pulse_reclose")&&strcmp(mode,"dose_remote_overlap")&&
@@ -275,22 +279,42 @@ int main(int argc,char **argv) {
     if(!strcmp(mode,"remote_fresh"))button(2250);
   } else if(usb_wire_mode) {
     navigate(200,9);button(650);
-    const int slow=strcmp(mode,"usb_wire_white_fast")!=0&&
-                   strcmp(mode,"usb_wire_stop_fast")!=0;
-    /* USB Clicked is recognized around 1048 ms. Source SOFT-20 intentionally
-     * drops any RX data buffered BEFORE that boundary; start after entry. */
-    if(slow)serial_pump_payload(1150,3,"@2|p|79|0");
-    else serial_pump(1150);
-    const uint32_t begin_us=1230000u+(uint32_t)phase*7350u;
-    const int isolated=!strncmp(mode,"usb_wire_stop_",14);
-    if(isolated)add_wire(begin_us,'x');
-    else {
-      const int junk=!strcmp(mode,"usb_wire_junk_slow");
-      for(unsigned i=0;i<96;i++)
-        add_wire(begin_us+i*1042u,junk?'z':' ');
-      add_wire(begin_us+96u*1042u,'x');
+    if(soft40) {
+      /* QA opt-in only: a genuinely running Pump, one unique STOP or its
+       * deliberately omitted negative. No second Pump or fallback 'x'.
+       * Whitespace is parser-neutral, unlike arbitrary reject-producing data. */
+      serial_pump(1150);
+      const uint32_t begin_us=1500000u+(uint32_t)phase*7350u;
+      if(!strcmp(mode,"usb_wire_s40_single"))add_wire(begin_us,'x');
+      else if(!strcmp(mode,"usb_wire_s40_no_x"))add_wire(begin_us,' ');
+      else {
+        const int no_x=!strcmp(mode,"usb_wire_s40_white_no_x");
+        const int first=!strcmp(mode,"usb_wire_s40_x_first");
+        const int last=!strcmp(mode,"usb_wire_s40_x_last");
+        char frames[4]={' ','\r',no_x?' ':'x','\n'};
+        if(first){frames[0]='x';frames[2]=' ';}
+        if(last){frames[2]=' ';frames[3]='x';}
+        for(unsigned i=0;i<4;i++)add_wire(begin_us+i*1040u,(uint8_t)frames[i]);
+      }
+      stop_ms=(int)(begin_us/1000u);
+    } else {
+      const int slow=strcmp(mode,"usb_wire_white_fast")!=0&&
+                     strcmp(mode,"usb_wire_stop_fast")!=0;
+      /* USB Clicked is recognized around 1048 ms. Source SOFT-20 intentionally
+       * drops any RX data buffered BEFORE that boundary; start after entry. */
+      if(slow)serial_pump_payload(1150,3,"@2|p|79|0");
+      else serial_pump(1150);
+      const uint32_t begin_us=1230000u+(uint32_t)phase*7350u;
+      const int isolated=!strncmp(mode,"usb_wire_stop_",14);
+      if(isolated)add_wire(begin_us,'x');
+      else {
+        const int junk=!strcmp(mode,"usb_wire_junk_slow");
+        for(unsigned i=0;i<96;i++)
+          add_wire(begin_us+i*1042u,junk?'z':' ');
+        add_wire(begin_us+96u*1042u,'x');
+      }
+      serial_pump(1900);stop_ms=2360+offset;add(stop_ms,UART,'x');
     }
-    serial_pump(1900);stop_ms=2360+offset;add(stop_ms,UART,'x');
   } else if(usb_irq_mode) {
     navigate(200,9);button(650);serial_pump(1150);
     const int silent=!strncmp(mode,"usb_irq_silent",14);
@@ -377,6 +401,38 @@ int main(int argc,char **argv) {
   int irq_sample_ready=0;
   int next_wire=0;
   uint32_t wire_stop_us=0;
+  unsigned soft40_x_count=0,soft40_pre_usb=0,soft40_pre_action=0;
+  unsigned soft40_pre_rng=0,soft40_pre_menu=0,soft40_pre_inchar=0;
+  unsigned soft40_pre_guard=0,soft40_pre_drop=0,soft40_pre_head=0,soft40_pre_tail=0;
+  unsigned long soft40_pre_steps=0;
+  int soft40_pre_seen=0;
+  avr_cycle_count_t soft40_first_wire_cycle=0,soft40_x_inject_cycle=0;
+  avr_cycle_count_t soft40_last_wire_cycle=0;
+  avr_cycle_count_t soft40_min_wire_gap=0,soft40_max_wire_gap=0;
+  /* The real compiled AVR's UCSR0A load and UDR0 load PCs are supplied by
+   * AVR disassembly. This traces CPU read order, not faithful UART silicon. */
+  const char *soft40_status_text=soft40?getenv("PERPOMPA_SOFT40_STATUS_PC"):NULL;
+  const char *soft40_udr_text=soft40?getenv("PERPOMPA_SOFT40_UDR_PC"):NULL;
+  const char *soft40_inchar_text=soft40?getenv("PERPOMPA_SOFT40_INCHAR_ADDR"):NULL;
+  const char *soft40_guard_text=soft40?getenv("PERPOMPA_SOFT40_GUARD_ADDR"):NULL;
+  const char *soft40_drop_text=soft40?getenv("PERPOMPA_SOFT40_DROP_ADDR"):NULL;
+  if(soft40&&(!soft40_status_text||!soft40_udr_text||
+              !soft40_inchar_text||!soft40_guard_text||!soft40_drop_text))return 2;
+  const uint32_t soft40_status_pc=soft40?
+    (uint32_t)read_num(soft40_status_text,32767u):0u;
+  const uint32_t soft40_udr_pc=soft40?
+    (uint32_t)read_num(soft40_udr_text,32767u):0u;
+  const uint16_t soft40_inchar=soft40?
+    (uint16_t)read_num(soft40_inchar_text,2047u):0u;
+  const uint16_t soft40_guard=soft40?
+    (uint16_t)read_num(soft40_guard_text,2047u):0u;
+  const uint16_t soft40_drop=soft40?
+    (uint16_t)read_num(soft40_drop_text,2047u):0u;
+  unsigned soft40_status_reads=0,soft40_udr_reads=0,soft40_paired=0;
+  unsigned soft40_dor=0,soft40_fe=0,soft40_upe=0;
+  unsigned soft40_latest_status=0,soft40_x_udr_status=0;
+  avr_cycle_count_t soft40_last_status=0,soft40_max_gap=0;
+  avr_cycle_count_t soft40_x_udr_cycle=0;
   /* SOFT-18 read-only fault model: force a documented TWI STOP-wait loop's
    * TWSTO bit high during an LCD repaint while the USB pump is running.
    * Only enabled by explicit QA environment variables and NOT electrical. */
@@ -490,7 +546,28 @@ int main(int argc,char **argv) {
         while(next_wire<wire_count &&
               elapsed >= (uint64_t)wire_events[next_wire].us*cycles_per_us) {
           const WireEvent *w=&wire_events[next_wire++];
-          if(w->value=='x')wire_stop_us=w->us;
+          if(soft40&&!soft40_pre_seen) {
+            soft40_pre_seen=1;soft40_pre_usb=avr->data[usb_addr];
+            soft40_pre_action=avr->data[action_addr];
+            soft40_pre_rng=avr->data[rng_addr];soft40_pre_steps=step_rises;
+            soft40_pre_menu=word(avr,menu_addr);
+            soft40_pre_inchar=avr->data[soft40_inchar];
+            soft40_pre_guard=avr->data[soft40_guard];
+            soft40_pre_drop=avr->data[soft40_drop];
+            soft40_pre_head=avr->data[irq_serial+25u];
+            soft40_pre_tail=avr->data[irq_serial+26u];
+            soft40_first_wire_cycle=avr->cycle;
+          }
+          if(w->value=='x'){
+            wire_stop_us=w->us;
+            if(soft40){soft40_x_count++;soft40_x_inject_cycle=avr->cycle;}
+          }
+          if(soft40&&soft40_last_wire_cycle) {
+            const avr_cycle_count_t gap=avr->cycle-soft40_last_wire_cycle;
+            if(!soft40_min_wire_gap||gap<soft40_min_wire_gap)soft40_min_wire_gap=gap;
+            if(gap>soft40_max_wire_gap)soft40_max_wire_gap=gap;
+          }
+          if(soft40)soft40_last_wire_cycle=avr->cycle;
           irq_sent++;avr_raise_irq(uart,w->value);
         }
       }
@@ -655,7 +732,37 @@ int main(int argc,char **argv) {
     }
     const int sp_ready=stack_enabled?sp_sample_classify(&watermark,sp_opcode):0;
     if(sp_ready<0){fputs("SOFT19_STACK_INCOHERENT_SPH_SPL\n",stderr);return 2;}
+    int soft40_status_returned=0,soft40_udr_returned=0;
+    if(soft40&&start) {
+      if(avr->pc==soft40_status_pc) {
+        soft40_status_reads++;soft40_last_status=avr->cycle;
+        soft40_status_returned=1;
+      }
+      if(avr->pc==soft40_udr_pc) {
+        soft40_udr_reads++;
+        soft40_udr_returned=1;
+        if(soft40_last_status<avr->cycle&&
+           soft40_status_reads==soft40_udr_reads) {
+          soft40_paired++;
+          const avr_cycle_count_t gap=avr->cycle-soft40_last_status;
+          if(gap>soft40_max_gap)soft40_max_gap=gap;
+        }
+      }
+    }
     avr->run_cycle_count=0;avr_run(avr);
+    if(soft40_status_returned) {
+      /* After the AVR executes 'ld r24,Z', r24 contains the status value
+       * actually returned by the simulator's UCSR0A read hook. */
+      const uint8_t status=avr->data[24u];
+      soft40_latest_status=status;
+      soft40_dor+=(status&0x08u)!=0u;
+      soft40_fe+=(status&0x10u)!=0u;
+      soft40_upe+=(status&0x04u)!=0u;
+    }
+    if(soft40_udr_returned&&avr->data[25u]=='x'&&!soft40_x_udr_cycle) {
+      soft40_x_udr_cycle=avr->cycle;
+      soft40_x_udr_status=soft40_latest_status;
+    }
     if(stack_enabled&&sp_ready&&avr->state==cpu_Running) {
       const unsigned sp=(unsigned)avr->data[0x5du]|((unsigned)avr->data[0x5eu]<<8);
       const unsigned brk=word(avr,stack_brk);
@@ -731,6 +838,21 @@ int main(int argc,char **argv) {
     (unsigned long long)max_isr_cycles[2],(unsigned long long)max_irq_mask,
     (unsigned long long)max_rx_irq_lag,
     (unsigned long long)first_x_ring_cycle,(unsigned long long)first_usb_stop_cycle);
+  if(soft40)printf("SOFT40_SINGLE_STOP_RESULT mode=%s phase=%d wire_bytes=%d x_count=%u pre_seen=%d pre_usb=%u pre_action=%u pre_rng=%u pre_menu=%u pre_inchar=%u pre_guard=%u pre_drop=%u pre_head=%u pre_tail=%u final_inchar=%u pre_steps=%lu steps_at_stop=%lu final_steps=%lu stop_us=%lu first_wire_cycle=%llu x_inject_cycle=%llu x_udr_cycle=%llu x_udr_status=%u min_wire_gap_cycles=%llu max_wire_gap_cycles=%llu twi_fault_start_cycle=%llu twi_timeout_cycle=%llu status_reads=%u udr_reads=%u status_udr_pairs=%u max_status_udr_gap=%llu dor_at_status=%u fe_at_status=%u upe_at_status=%u\n",
+    mode,phase,wire_count,soft40_x_count,soft40_pre_seen,soft40_pre_usb,
+    soft40_pre_action,soft40_pre_rng,soft40_pre_menu,soft40_pre_inchar,
+    soft40_pre_guard,soft40_pre_drop,soft40_pre_head,soft40_pre_tail,
+    avr->data[soft40_inchar],soft40_pre_steps,
+    step_rises_at_first_usb_stop,step_rises,(unsigned long)wire_stop_us,
+    (unsigned long long)soft40_first_wire_cycle,
+    (unsigned long long)soft40_x_inject_cycle,
+    (unsigned long long)soft40_x_udr_cycle,soft40_x_udr_status,
+    (unsigned long long)soft40_min_wire_gap,
+    (unsigned long long)soft40_max_wire_gap,
+    (unsigned long long)fault_start_cycle,
+    (unsigned long long)fault_timeout_cycle,
+    soft40_status_reads,soft40_udr_reads,soft40_paired,
+    (unsigned long long)soft40_max_gap,soft40_dor,soft40_fe,soft40_upe);
   if(!start||!had_action||(!started_steps&&!usb_roll_mode)||
       (!dose_mode&&!at_pre_stop&&!usb_roll_mode)||
       ((!at_quiet||!at_end)&&!usb_roll_mode)||
@@ -743,6 +865,9 @@ int main(int argc,char **argv) {
   if(usb_budget_mode&&(!budget_instrumented||!budget_injected))return 2;
   if(usb_irq_mode&&(!irq_instrumented||!irq_sample_ready))return 2;
   if(usb_wire_mode&&(!irq_instrumented||!irq_sample_ready||
-     next_wire!=wire_count||!wire_stop_us))return 2;
+     next_wire!=wire_count||(!soft40&&!wire_stop_us)))return 2;
+  if(soft40&&(!soft40_status_reads||
+     soft40_status_reads!=soft40_udr_reads||
+     soft40_status_reads!=soft40_paired))return 2;
   return 0;
 }
