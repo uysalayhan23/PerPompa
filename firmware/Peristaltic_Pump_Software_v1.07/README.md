@@ -1,5 +1,15 @@
 # PerPompa v1.07 — Aktif geliştirme (I²C LCD)
 
+## SOFT-46 — Gerçek firmware IRQ_RUNNING callback izi ve yarı-açık çevrim karşıtları (30 Kasım 2026)
+
+**Taze SOFT-46 host regresyonu:** Ayrı yürütülen `v107-safety-gate.cjs` **304/304 native**, **76/76 kaynak-mutant DETECTED**, **128/128 ani-yazım EEPROM host MODEL_PASS** sonuçlarıyla `exit0` verdi. Resmî AVR ELF'ler SOFT-44'ün kaynak/FLASH kilitli derlemeleridir; bu tur yeniden `arduino-cli compile` yapılmadı. Geçmiş SOFT-44 586/586 AVR ve SREG144/144 yeni çalıştırılmış sayılmaz.
+
+Başlangıç canlı uzak `main=0b26c7aa30b7f6d03062c60fd5f8a38fb1bedce0`, tree `698866d953eea9d734f112b5ab0cf18a0262624c` ve [ORTAK_DEVIR](V107_TASKS.md) doğrulandı. Üretim `.ino` değişmedi. Yeni [SHA-kilitli gerçek ELF IRQ gate](tests/v107-avr-soft46-real-irq-gate.cjs) ve [C callback probu](tests/v107-avr-soft46-real-irq-observer.c), resmî kaynak/16–8 MHz FLASH SHA256 ile pinned stock simavr commit+UART kaynak SHA ve **yeniden kurulmuş belirli `libsimavr.a` ikili SHA** değerini birlikte doğrular. SOFT-43'ün önceki farklı `libsimavr.a` kilitleri değiştirilmedi; farklı derleme yolundan aynı kaynağın arşivi yeni SOFT-46 gate'inde de beklenen `exit2 SIMAVR_ARCHIVE_SHA_RED` verir. Bu mekanizma kaynak eşitliğinden ikili eşitliği varsaymaz; tarihsel SOFT43 arşivinin deterministik tekrar üretimi **NOT_RUN** kalır.
+
+250 ms ile sınırlı gerçek firmware başlatma simülasyonunda, 16MHz **804 IRQ giriş/804 çıkış**, 8MHz **679 giriş/679 çıkış**; iki profilde **3 per-vector IRQ görüldü**, global `AVR_INT_ANY` olayları sırasıyla **1608/1358** ve vektör-PC, `SREG.I`, cycle gözlemleri tutarlı: **2/2 mekanizma PASS**. Kasıtlı callback-PC bozulması ve ISR kapanışının yarı-açık `[entry,exit)` çevrim aralığını sıfıra indiren mutantlar **4/4 beklenen exit2** ile reddedildi. Aynı `avr_run()` içinde RETI→reentry **0 gözlendi**; bu, bütün geçişlerin imkânsızlığı değildir. Kaynak satırları **336/800/817/841** ile bağlı resmî ELF `IN SREG→CLI` komut girişlerinden bu kısa LCD'siz açılış yolunda **0/4 ziyaret edildi**: dört `ATOMIC_RESTORESTATE` yolunun gerçek `OUT SREG`, global/per-vector olay sürekliliği, gizli tek-adım geçişleri ve bütün-yollar ISR stack kabulü **NOT_RUN/REVIEW**. Önceki SOFT45 statik **8/8** bunu kapatmaz.
+
+SOFT-46 bir **QA-only** ilerlemedir; fiziksel PD0 USART sampler, iki RXB+shift `x` kayıp kimliği, STOP4/5/6 DOR/FE/UPE, motor `T_STOP_MAX`, PLC/D5 EMI, SDA/SCL, EEPROM gerçek EEPE/power-cut ve G01–G10 **NOT_RUN/MODEL_ONLY** kalır. P0-04 **17/48 REVIEW+31/48 SERVICE_HOLD**, tarihsel **48/48 DO_NOT_PROMOTE**, **RELEASE_BLOCKED** korunur. v1.06 29/29, v1.05/v1.04 ve politika manifestolarına dokunulmadı. GitHub Actions, branch, PR, force ve otomasyon ayarı değiştirilmedi.
+
 ## SOFT-45 — Gerçek ELF atomik girişleri, simavr arşiv karşıtı (30 Kasım 2026)
 
 **SOFT-45 taze host regresyonu:** `v107-safety-gate.cjs` bu tur yeniden yürütülerek **304/304 native PASS**, **76/76 negatif mutant DETECTED**, **128/128 EEPROM immediate-write MODEL_PASS** verdi (`exit 0`). Bu, SOFT-44'ün geçmiş host PASS'inin yeniden adlandırılması değildir; fiziksel power-cut/gerçek EEPE zamanlaması kanıtı da değildir.
