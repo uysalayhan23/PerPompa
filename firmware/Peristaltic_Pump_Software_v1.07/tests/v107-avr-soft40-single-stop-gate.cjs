@@ -215,6 +215,22 @@ try{
      console.log('SOFT40_AVR_PASS '+p.hz+'/'+mode+'/phase'+phase+'/TWI'+Number(stuck)+
       ' STOP='+n(f,'usb_stops')+' INPUT_X='+n(s,'x_count')+
       ' MASK_US='+(n(f,'max_irq_mask')*1e6/p.hz).toFixed(1));
+     /* SOFT-41 opt-in audit feed.  These are instruction-level simavr
+      * observations, not a faithful silicon RX FIFO or DOR timeline. */
+     if(process.env.PERPOMPA_SOFT41_TRACE==='1')
+      console.log('SOFT41_AVR_CASE hz='+p.hz+' mode='+mode+' phase='+phase+
+       ' twi='+Number(stuck)+' x_count='+n(s,'x_count')+
+       ' x_start_cycle='+n(s,'x_inject_cycle')+
+       ' x_udr_cycle='+n(s,'x_udr_cycle')+
+       ' x_status='+n(s,'x_udr_status')+
+       ' first_wire_cycle='+n(s,'first_wire_cycle')+
+       ' twi_start_cycle='+n(s,'twi_fault_start_cycle')+
+       ' twi_timeout_cycle='+n(s,'twi_timeout_cycle')+
+       ' max_irq_mask_cycles='+n(f,'max_irq_mask')+
+       ' first_x_ring_cycle='+n(f,'first_x_ring_cycle')+
+       ' first_usb_stop_cycle='+n(f,'first_usb_stop_cycle')+
+       ' rx_isr='+pairs(f,'isr_rx')[0]+
+       ' stored='+n(f,'irq_stored')+' read='+n(f,'irq_read'));
     }
    }
   }
