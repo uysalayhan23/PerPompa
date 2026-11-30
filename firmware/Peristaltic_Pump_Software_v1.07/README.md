@@ -1,5 +1,15 @@
 # PerPompa v1.07 — Aktif geliştirme (I²C LCD)
 
+## SOFT-45 — Gerçek ELF atomik girişleri, simavr arşiv karşıtı (30 Kasım 2026)
+
+**SOFT-45 taze host regresyonu:** `v107-safety-gate.cjs` bu tur yeniden yürütülerek **304/304 native PASS**, **76/76 negatif mutant DETECTED**, **128/128 EEPROM immediate-write MODEL_PASS** verdi (`exit 0`). Bu, SOFT-44'ün geçmiş host PASS'inin yeniden adlandırılması değildir; fiziksel power-cut/gerçek EEPE zamanlaması kanıtı da değildir.
+
+SOFT-44 bekleyen teslimi doğru `uysalayhan23` GitHub bağlantısı üzerinden `[skip ci]`, `expected_sha=d6e49a90...`, `force:false` ile `main=cfbf2f04687aa1112a18fd0a833f828b79bb6f54` commit'ine yayımlandı. Uzak tree **`41e87866f8c8e5e85c66c4d68f764c1c3c2abccc`** yerel SOFT-44 tree ile birebir eşleşti; terminal HTTPS kimlik hatası GitHub bağlantısı için geçerli değildi.
+
+Yeni [SOFT-45 resmî ELF atomik opcode kapısı](tests/v107-avr-soft45-atomic-opcode-gate.cjs), aktif `.ino` Git blob ve resmî 16/8 MHz `.text+.data` FLASH SHA256 kilitlerini doğrulayarak kaynak 336 (encoder), 800 (Remote reset), 817 (Pulse), 841 (Hold) için gerçek AVR `IN SREG` + `CLI` girişlerini **8/8 STATIC_OPCODE_PASS** olarak saptadı. **8/8 kasıtlı SREG-IN kaldırma mutantı** yakalandı; ters 8/16MHz ELF girdisi **beklenen exit2 `OFFICIAL_FLASH_RED_16MHz`** ile reddedildi. Bu yalnız statik giriş envanteridir: gerçek üretim yollarında `OUT SREG` öncesi/sonrası `AVR_INT_ANY`, per-vector `IRQ_RUNNING`, `RETI/SEI`, aynı-`avr_run()` gizli kesme olayları ve dört yolun tam dinamik PC/cycle/SREG.I sürekliliği **NOT_RUN/REVIEW**, buradan kesintisiz maske veya fiziksel güvenlik PASS'i çıkarılamaz.
+
+SOFT-43'ün arşiv-kilitli gate'i yeni yeniden derlenmiş stock simavr kütüphanesini doğru kaynak commit'ine rağmen **beklenen exit2 `SIMAVR_STATIC_LIBRARY_BINARY_UNPINNED`** ile reddetti. İki ayrı geçici kaynak yolundan üretilen `libsimavr.a` SHA değerleri birbirinden ve tarihsel SOFT-43 SHA kilidinden farklı; derlenmiş arşiv içinde mutlak derleme yolu izleri gözlendi. Deterministik/yeniden yeterlilik kanıtı olmadan SHA pinleri değiştirilmedi. UART PD0 fiziksel decoder, 2 RXB+shift `x` kayıp kimliği, STOP4/5/6 FE/DOR/UPE ve motor `T_STOP_MAX` fiziksel **NOT_RUN/MODEL_ONLY**; v1.06 **29/29**, v1.05/v1.04 ve politikalar sabit; P0-04 **17/48 REVIEW +31/48 SERVICE_HOLD**, tarihsel **48/48 DO_NOT_PROMOTE**, **RELEASE_BLOCKED**.
+
 ## SOFT-44 — resmî AVR araç zinciri kurtarma ve taze regresyon (30 Kasım 2026)
 
 **Ek taze AVR sonuçları:** SOFT-38 **36/36** +30/30 negatif +6/6 reboot; bağımsız donanım-zamanlama modelinde altı DOR olasılığı simavr tarafından kaçırıldı (**MODEL_ONLY**, fiziksel değil). SOFT-42 gerçek kaynak/SREG faz kapısı **144/144**, **64.166** PC/cycle aralığı, STOP örnekleme **81/288 maskeli**, TWI wait **54/54 maskeli**, **101/288 kenar-zaman REVIEW**. SOFT-37'nin ilk nominal simavr yolu ve SOFT-38'in ilk `avr-objdump` PATH arızaları giderildikten sonra yeniden PASS alındı. SOFT-42'nin tek-adımda gözlemediği olaylar ve üretimin dört atomik yolu **REVIEW** kalır.
