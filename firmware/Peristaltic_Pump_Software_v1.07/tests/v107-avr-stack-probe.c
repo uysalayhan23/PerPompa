@@ -446,6 +446,9 @@ int main(int argc, char **argv) {
     const int soft35=soft34_contact&&getenv("PERPOMPA_SOFT35_EEPE_US")!=NULL;
     const unsigned soft35_busy_us=soft35?
         (unsigned)read_number(getenv("PERPOMPA_SOFT35_EEPE_US"),800000u):0;
+    /* SOFT-36: passively inspect the separately linked, patched simavr
+     * 3400us/byte driver. No arbitrary EECR latch or pending SRAM edit. */
+    const int soft36_nominal=soft35&&getenv("PERPOMPA_SOFT36_NOMINAL")!=NULL;
     const int soft35_fresh=soft35&&getenv("PERPOMPA_SOFT35_FRESH")!=NULL;
     const uint32_t soft35_eeread_pc=soft35&&getenv("PERPOMPA_SOFT35_EEREAD_PC")?
         (uint32_t)read_number(getenv("PERPOMPA_SOFT35_EEREAD_PC"),32767u):0;
@@ -458,6 +461,7 @@ int main(int argc, char **argv) {
         !soft34_timeout||soft33_contact))return 2;
     if(soft35&&(soft35_busy_us!=0u&&
         (soft35_busy_us<450000u||soft35_busy_us>800000u)))return 2;
+    if(soft36_nominal&&soft35_busy_us!=0u)return 2;
     if(soft35&&(!soft35_eeread_pc||!soft35_eewrite_pc))return 2;
     /* SOFT-32 adds opt-in instruction-level faults to the *pin-driven*
      * SOFT-31 operator path. Legacy/historical modes remain untouched. */
@@ -677,6 +681,13 @@ int main(int argc, char **argv) {
     unsigned soft35_busy_uart_sent=0,soft35_busy_uart_rx_before=0;
     unsigned soft35_busy_uart_rx_end=0;
     unsigned long soft35_eeprom_wait_hits=0;
+    avr_cycle_count_t soft36_eepe_begin=0,soft36_last_overflow=0;
+    unsigned soft36_eepe_active=0,soft36_windows=0;
+    unsigned soft36_min_window_us=UINT32_MAX,soft36_max_window_us=0;
+    unsigned long soft36_wait_hits=0;
+    unsigned soft36_uart_sent=0,soft36_uart_during_eepe=0;
+    unsigned long soft36_rx_before=0;
+    unsigned soft36_overflow_during_eepe=0;
     avr_cycle_count_t soft35_fresh_cycle=0;
     unsigned soft35_fresh_low=0,soft35_fresh_high=0;
     unsigned soft35_stale_started=0,soft35_fresh_started=0;
@@ -720,6 +731,7 @@ int main(int argc, char **argv) {
                             soft35_save_cycle=avr->cycle;
                             soft35_mode_at_save=avr->data[soft31_mode];
                             soft35_busy_uart_rx_before=(unsigned)observed[2];
+                            soft36_rx_before=observed[2];
                         }
                         const avr_cycle_count_t contact_elapsed=soft35?
                             (soft35_save_cycle?avr->cycle-soft35_save_cycle:0):elapsed;
@@ -764,6 +776,38 @@ int main(int argc, char **argv) {
                             soft35_busy_uart_rx_end=(unsigned)observed[2];
                             avr->data[0x3f]&=(uint8_t)~2u; /* emulated EEPE completion */
                             soft35_busy_released=1;
+                        }
+                        if(soft36_nominal&&soft35_save_cycle){
+                            const unsigned busy=(avr->data[0x3f]&2u)!=0u;
+                            if(busy&&!soft36_eepe_active){
+                                soft36_eepe_active=1;
+                                soft36_eepe_begin=avr->cycle;
+                                soft36_windows++;
+                            }else if(!busy&&soft36_eepe_active){
+                                const unsigned us=(unsigned)((avr->cycle-
+                                    soft36_eepe_begin)*1000000u/clock);
+                                if(us<soft36_min_window_us)soft36_min_window_us=us;
+                                if(us>soft36_max_window_us)soft36_max_window_us=us;
+                                soft36_eepe_active=0;
+                            }
+                            if(busy&&(avr->pc==soft35_eeread_pc||
+                                       avr->pc==soft35_eewrite_pc))
+                                soft36_wait_hits++;
+                            if(busy&&avr->data[soft34_overflow])
+                                soft36_overflow_during_eepe=1;
+                            if(avr->data[soft34_overflow]&&!soft36_last_overflow)
+                                soft36_last_overflow=avr->cycle;
+                            if(observed[2]>soft36_rx_before){
+                                if(busy)soft36_uart_during_eepe+=(unsigned)(
+                                    observed[2]-soft36_rx_before);
+                                soft36_rx_before=observed[2];
+                            }
+                            while(soft36_uart_sent<12u&&contact_elapsed>=
+                                  (avr_cycle_count_t)(50000u+soft36_uart_sent*1042u)*
+                                      (clock/1000000u)){
+                                static const char rx[]="x\n@2|x\n@2|x\n";
+                                avr_raise_irq(uart_input,(uint8_t)rx[soft36_uart_sent++]);
+                            }
                         }
                         if(soft35&&!soft35_fresh_low&&avr->data[soft31_started])
                             soft35_stale_started=1;
@@ -1485,6 +1529,16 @@ int main(int argc, char **argv) {
                         soft35_busy_uart_rx_before),
                     soft35_stale_started,soft35_fresh_low,soft35_fresh_high,
                     soft35_fresh_started);
+                if(soft36_nominal)printf(
+                    "SOFT36_NOMINAL_RESULT windows=%u min_us=%u max_us=%u "
+                    "pending_eepe=%u wait_hits=%lu overflow_during_eepe=%u "
+                    "first_overflow_ms=%llu uart_sent=%u uart_rx_during_eepe=%u\n",
+                    soft36_windows,soft36_min_window_us,soft36_max_window_us,
+                    soft36_eepe_active,soft36_wait_hits,
+                    soft36_overflow_during_eepe,
+                    soft36_last_overflow?(unsigned long long)((soft36_last_overflow-
+                        soft08_start)*1000u/clock):0ull,
+                    soft36_uart_sent,soft36_uart_during_eepe);
             }
             printf("SOFT08_RESULT events_completed=%d events_total=%d menu=%u in_menu=%u in_action=%u boot=%u slot_a_commit=%u slot_b_commit=%u eeprom_changed=%lu instructions=%lu cycles=%llu\n",
               soft08_event_index+1,event_count,read_u16(avr,menu_addr),avr->data[in_menu_addr],avr->data[in_action_addr],avr->data[boot_addr],ee_after[109],ee_after[141],different,step,(unsigned long long)avr->cycle);
