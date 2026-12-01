@@ -36,7 +36,7 @@ Her oturumda önce [AGENTS.md](AGENTS.md), [kilitli v1.05 güvenlik manifestosu 
 
 ## Pompanın çalışma şekli
 
-**Analog akış telemetrisi (yeni konsept, henüz uygulanmadı):** Kullanıcı değerlendirmesine sunulan [v1.07 çift analog çıkış taslağı](firmware/Peristaltic_Pump_Software_v1.07/ANALOG_FLOW_OUTPUT_CONCEPT.md), kalibrasyona ve step komutuna dayalı **hesaplanan** debiyi eşzamanlı 0–10 V ve 4–20 mA olarak raporlamak için haricî çift SPI DAC + gerilim/akım sürücülerini inceler. İki MCU pininden doğrudan endüstriyel analog sinyal alınamaz; mevcut Timer1/encoder/D5/LCD güvenlik yolları korunmalıdır. **Onay, donanım ve fiziksel test yok; üretim `.ino` sabit; `RELEASE_BLOCKED`.**
+**Fiziksel güvenlik kabulüne hazırlık (1 Aralık 2026):** Gerçek prototip, ölçüm araçları ve güvenli su düzeneği henüz yoktur. [En az donanımla fiziksel kabul hazırlığı](firmware/Peristaltic_Pump_Software_v1.07/HARDWARE_ACCEPTANCE_PREP_PLAN.md) envanter, ihtiyaç, koşullu yeniden kullanım, örnek maliyet ve sıralı güvenlik testlerini açıklar. **0–10 V ve 4–20 mA analog akış çıkışı kullanıcı kararıyla iptal edildi; hiçbir firmware veya devre değişikliği uygulanmadı.** [Önceki analog konsept](firmware/Peristaltic_Pump_Software_v1.07/ANALOG_FLOW_OUTPUT_CONCEPT.md) yalnız tarihsel, uygulanmamış taslaktır. Fiziksel G01–G10 `NOT_RUN`, `RELEASE_BLOCKED` korunur.
 
 - **Dose:** Ayarlanan miktara ulaşınca durur.
 - **Pump:** Seçilen hızda, stop verilene kadar çalışır.
